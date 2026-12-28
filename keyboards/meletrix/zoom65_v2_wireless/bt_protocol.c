@@ -19,20 +19,27 @@ static bool slice_starts_with(const char *s, size_t len, const char *prefix) {
     return len >= pre_len && memcmp(s, prefix, pre_len) == 0;
 }
 
-static bool slice_contains(const char *s, size_t len, const char *needle) {
+static const char *find_slice(const char *s, size_t len, const char *needle) {
     size_t nlen = strlen(needle);
     if (nlen == 0 || nlen > len) {
-        return false;
+        return NULL;
     }
     for (size_t i = 0; i <= len - nlen; i++) {
         if (memcmp(s + i, needle, nlen) == 0) {
-            return true;
+            return s + i;
         }
     }
-    return false;
+    return NULL;
 }
 
-static bool parse_hex_u16(const char *s, size_t len, uint16_t *out_val) {
+static bool slice_contains(const char *s, size_t len, const char *needle) {
+    return find_slice(s, len, needle) != NULL;
+}
+
+/* Parse leading hexadecimal digits (matching stock sscanf("+EVENT:%x") / "+LEDPAGE:%x").
+ * Stops cleanly at the first non-hex delimiter so concatenated tokens like
+ * "+EVENT:0004+LEDPAGE:00", "+EVENT:0004,1", or "OK+EVENT:0004" parse reliably. */
+static bool parse_hex_u16_prefix(const char *s, size_t len, uint16_t *out_val, size_t *out_consumed) {
     size_t i = 0;
     while (i < len && is_ws(s[i])) {
         i++;
@@ -53,7 +60,7 @@ static bool parse_hex_u16(const char *s, size_t len, uint16_t *out_val) {
         } else if (c >= 'A' && c <= 'F') {
             d = (uint8_t)(c - 'A' + 10);
         } else {
-            return false;
+            break;
         }
 
         acc = (acc << 4) | d;
@@ -69,7 +76,44 @@ static bool parse_hex_u16(const char *s, size_t len, uint16_t *out_val) {
     }
 
     *out_val = (uint16_t)acc;
+    if (out_consumed != NULL) {
+        *out_consumed = i;
+    }
     return true;
+}
+
+static void apply_bt_event(bt_parser_state_t *st, uint16_t ev) {
+    st->last_event = ev;
+
+    if (ev & 0x0004U) {
+        st->state       = BT_STATE_CONNECTED;
+        st->uart_asleep = false;
+    } else if (ev & (0x0010U | 0x0008U)) {
+        st->state = BT_STATE_DISCONNECTED;
+    } else if (ev & 0x0002U) {
+        st->state = BT_STATE_PAIRING;
+    } else if (ev & 0x0020U) {
+        /* 0x0020 is bond/pairing-info update or reconnect status:
+         * NEVER overwrite BT_STATE_CONNECTED when a host finishes bonding! */
+        if (st->state != BT_STATE_CONNECTED) {
+            st->state = BT_STATE_PAIRING;
+        }
+    } else if (ev & (0x0040U | 0x0080U)) {
+        /* Stock @0x08013280: shallow UART idle/sniff flag — NEVER clobber CONNECTED! */
+        st->uart_asleep = true;
+        if (st->state != BT_STATE_CONNECTED) {
+            st->state = BT_STATE_SLEEP;
+        }
+    } else if (ev & 0x0100U) {
+        /* Stock @0x08013284: UART wake — clear idle flag, keep CONNECTED if connected! */
+        st->uart_asleep = false;
+        if (st->state == BT_STATE_SLEEP) {
+            st->state = BT_STATE_IDLE;
+        }
+    } else if (ev & 0x0001U) {
+        st->state       = BT_STATE_IDLE;
+        st->uart_asleep = false;
+    }
 }
 
 void bt_parser_init(bt_parser_state_t *st) {
@@ -99,6 +143,8 @@ bool bt_parser_feed_line(bt_parser_state_t *st, const char *line) {
         return false;
     }
 
+    bool matched = false;
+
     if (slice_equals(start, len, "OK")) {
         st->last_ok    = true;
         st->last_error = false;
@@ -113,58 +159,72 @@ bool bt_parser_feed_line(bt_parser_state_t *st, const char *line) {
 
     if (slice_contains(start, len, "System is up")) {
         st->system_ready = true;
+        st->uart_asleep  = false;
         st->state        = BT_STATE_IDLE;
-        return true;
+        matched          = true;
     }
 
-    if (slice_starts_with(start, len, "+EVENT:")) {
-        uint16_t ev = 0;
-        if (!parse_hex_u16(start + 7, len - 7, &ev)) {
-            return false;
+    /* Stock @0x080131e4..0x08013290: scan ALL "+EVENT:<hex>" occurrences in the line */
+    const char *p   = start;
+    const char *end = start + len;
+    while (p < end) {
+        const char *hit = find_slice(p, (size_t)(end - p), "+EVENT:");
+        if (hit == NULL) {
+            break;
         }
-        st->last_event = ev;
-
-        if (ev & 0x0004U) {
-            st->state = BT_STATE_CONNECTED;
-        } else if (ev & (0x0010U | 0x0008U)) {
-            st->state = BT_STATE_DISCONNECTED;
-        } else if (ev & 0x0002U) {
-            st->state = BT_STATE_PAIRING;
-        } else if (ev & 0x0020U) {
-            /* 0x0020 is bond/pairing-info update or reconnect status:
-             * NEVER overwrite BT_STATE_CONNECTED when a host finishes bonding! */
-            if (st->state != BT_STATE_CONNECTED) {
-                st->state = BT_STATE_PAIRING;
-            }
-        } else if (ev & (0x0040U | 0x0080U)) {
-            st->state = BT_STATE_SLEEP;
-        } else if (ev & (0x0001U | 0x0100U)) {
-            st->state = BT_STATE_IDLE;
+        const char *val_ptr  = hit + 7;
+        uint16_t    ev       = 0;
+        size_t      consumed = 0;
+        if (parse_hex_u16_prefix(val_ptr, (size_t)(end - val_ptr), &ev, &consumed)) {
+            apply_bt_event(st, ev);
+            matched = true;
+            p       = val_ptr + consumed;
+        } else {
+            p = val_ptr;
         }
-        return true;
     }
 
-    if (slice_starts_with(start, len, "+LEDPAGE:")) {
-        uint16_t led = 0;
-        if (!parse_hex_u16(start + 9, len - 9, &led)) {
-            return false;
+    /* Stock @0x08013296..0x080132b2: scan ALL "+LEDPAGE:<hex>" occurrences in the line */
+    p = start;
+    while (p < end) {
+        const char *hit = find_slice(p, (size_t)(end - p), "+LEDPAGE:");
+        if (hit == NULL) {
+            break;
         }
-        st->led_state = (uint8_t)(led & 0xFFU);
-        return true;
+        const char *val_ptr  = hit + 9;
+        uint16_t    led      = 0;
+        size_t      consumed = 0;
+        if (parse_hex_u16_prefix(val_ptr, (size_t)(end - val_ptr), &led, &consumed)) {
+            st->led_state = (uint8_t)(led & 0xFFU);
+            matched       = true;
+            p             = val_ptr + consumed;
+        } else {
+            p = val_ptr;
+        }
     }
 
     /* AT+CONN? response contains "Disconnect" or "Connected" (check Disconnect first) */
     if (slice_contains(start, len, "Disconnect")) {
         st->state = BT_STATE_DISCONNECTED;
-        return true;
+        matched   = true;
+    } else if (slice_contains(start, len, "Connected")) {
+        st->state       = BT_STATE_CONNECTED;
+        st->uart_asleep = false;
+        matched         = true;
     }
 
-    if (slice_contains(start, len, "Connected")) {
-        st->state = BT_STATE_CONNECTED;
-        return true;
+    /* Handle glued "OK+EVENT:..." or "ERROR+EVENT:..." prefixes */
+    if (matched) {
+        if (slice_starts_with(start, len, "OK")) {
+            st->last_ok    = true;
+            st->last_error = false;
+        } else if (slice_starts_with(start, len, "ERROR")) {
+            st->last_error = true;
+            st->last_ok    = false;
+        }
     }
 
-    return false;
+    return matched;
 }
 
 size_t bt_encode_hid_keyboard(uint8_t *out, size_t out_cap, uint8_t mods, const uint8_t keys[6]) {

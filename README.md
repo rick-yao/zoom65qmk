@@ -63,7 +63,11 @@ make all
 - **新增功能（仅放在原厂闲置空键位）**：
   - `Fn + B`：按住查看电池电量（数字行 `1..0` 10 格灯显）
   - `Fn + V`：断开当前蓝牙主机
-- **导入个人键位**：刷机后可在 Vial 客户端点击 `File -> Load saved layout...` 导入自己的 `.vil` 配置文件。
+- **导入个人键位**：刷机后可在 Vial 客户端点击 `File -> Load saved layout...` 导入 `.vil` 配置文件，或在 macOS 直接命令行一键无感写入并回读校验（无需打开 Vial 或解锁）：
+  ```bash
+  make tools
+  python3 ./tools/load_vial_profile.py profiles/your_profile.vil
+  ```
 
 ## 内置黑匣子日志（免实时抓包，支持死机断电保留）
 

@@ -54,7 +54,7 @@ EVENT_NAMES = {
 }
 
 BT_STATES = {0: "IDLE", 1: "PAIRING", 2: "CONNECTED", 3: "DISCONNECTED", 4: "SLEEP"}
-BT_CMDS = {1: "CONNECT", 2: "PAIR", 3: "DISCONN", 4: "DEEPSLEEP", 5: "WAKE", 6: "REINIT"}
+BT_CMDS = {1: "CONNECT", 2: "PAIR", 3: "DISCONN", 4: "DEEPSLEEP", 5: "WAKE", 6: "REINIT", 7: "HID_TX"}
 USB_STATES = {0: "UNINIT", 1: "STOP", 2: "READY", 3: "SELECTED", 4: "ACTIVE", 5: "SUSPENDED"}
 HOSTS = {0: "AUTO", 1: "NONE", 2: "USB", 3: "BLUETOOTH", 4: "2.4G"}
 
@@ -93,8 +93,12 @@ def format_event(ev_id: int, arg0: int, arg1: int) -> str:
     if ev_id == 0x05:
         return f"{name:15s} state={BT_STATES.get(arg0, str(arg0))} ch={arg1}"
     if ev_id == 0x06:
+        if arg1 == 0xEEEE:
+            return f"{name:15s} state={BT_STATES.get(arg0, str(arg0))} RX=ERROR"
         return f"{name:15s} state={BT_STATES.get(arg0, str(arg0))} +EVENT:0x{arg1:04X}"
     if ev_id == 0x07:
+        if arg0 == 7:
+            return f"{name:15s} cmd=HID_TX mods=0x{(arg1 >> 8) & 0xFF:02X} key0=0x{arg1 & 0xFF:02X}"
         return f"{name:15s} cmd={BT_CMDS.get(arg0, str(arg0))} ch={arg1}"
     if ev_id == 0x08:
         return f"{name:15s} level={arg0 & 0x7F}/10 chrg={(arg0 >> 7) & 1} vbat={arg1}mV"

@@ -42,15 +42,16 @@ static void init_to_done(const char *conn_resp) {
     bluetooth_task();
     assert(tx_equals_str("AT\r\n"));
 
-    static const char *const expected_cmds[5] = {
+    static const char *const expected_cmds[6] = {
         "AT+NAME=Zoom65 V2 OpenQMK\r\n",
         "AT+VIDPID=1EA8CCBB\r\n",
+        "AT+AUTOIDLE=DISABLE\r\n",
         "AT+AUTOEVENT=ENABLE\r\n",
         "AT+EVENT=00FF\r\n",
         "AT+CONN?\r\n",
     };
 
-    for (size_t i = 0; i < 5; i++) {
+    for (size_t i = 0; i < 6; i++) {
         mock_uart_clear_tx();
         mock_uart_push_rx_str("OK\r\n");
         mock_advance_ms(40);
@@ -194,6 +195,13 @@ static void test_init_at_retries_and_full_sequence(void) {
     mock_advance_ms(40);
     bluetooth_task();
     bluetooth_task();
+    assert(tx_equals_str("AT+AUTOIDLE=DISABLE\r\n"));
+
+    mock_uart_clear_tx();
+    mock_uart_push_rx_str("OK\r\n");
+    mock_advance_ms(40);
+    bluetooth_task();
+    bluetooth_task();
     assert(tx_equals_str("AT+AUTOEVENT=ENABLE\r\n"));
 
     mock_uart_clear_tx();
@@ -241,14 +249,15 @@ static void test_late_system_is_up_retriggers_init(void) {
     assert(tx_equals_str("AT\r\n"));
 
     /* Walk through entire re-init sequence to confirm all commands re-sent */
-    static const char *const cmds[5] = {
+    static const char *const cmds[6] = {
         "AT+NAME=Zoom65 V2 OpenQMK\r\n",
         "AT+VIDPID=1EA8CCBB\r\n",
+        "AT+AUTOIDLE=DISABLE\r\n",
         "AT+AUTOEVENT=ENABLE\r\n",
         "AT+EVENT=00FF\r\n",
         "AT+CONN?\r\n",
     };
-    for (size_t i = 0; i < 5; i++) {
+    for (size_t i = 0; i < 6; i++) {
         mock_uart_clear_tx();
         mock_uart_push_rx_str("OK\r\n");
         mock_advance_ms(40);
@@ -278,14 +287,15 @@ static void test_pending_connect_during_init(void) {
     bluetooth_task();
     assert(tx_equals_str("AT\r\n"));
 
-    static const char *const cmds[5] = {
+    static const char *const cmds[6] = {
         "AT+NAME=Zoom65 V2 OpenQMK\r\n",
         "AT+VIDPID=1EA8CCBB\r\n",
+        "AT+AUTOIDLE=DISABLE\r\n",
         "AT+AUTOEVENT=ENABLE\r\n",
         "AT+EVENT=00FF\r\n",
         "AT+CONN?\r\n",
     };
-    for (size_t i = 0; i < 5; i++) {
+    for (size_t i = 0; i < 6; i++) {
         mock_uart_clear_tx();
         mock_uart_push_rx_str("OK\r\n");
         mock_advance_ms(40);
@@ -328,7 +338,7 @@ static void test_pending_pairing_during_init(void) {
     bluetooth_task();
     assert(tx_equals_str("AT\r\n"));
 
-    for (size_t i = 0; i < 5; i++) {
+    for (size_t i = 0; i < 6; i++) {
         mock_uart_clear_tx();
         mock_uart_push_rx_str("OK\r\n");
         mock_advance_ms(40);
@@ -362,7 +372,7 @@ static void test_boot_reconnect_disconnected_vs_connected(void) {
 
     mock_uart_push_rx_str("System is up\r\n");
     bluetooth_task();
-    for (size_t i = 0; i < 5; i++) {
+    for (size_t i = 0; i < 6; i++) {
         mock_uart_clear_tx();
         mock_uart_push_rx_str("OK\r\n");
         mock_advance_ms(40);
@@ -387,7 +397,7 @@ static void test_boot_reconnect_disconnected_vs_connected(void) {
 
     mock_uart_push_rx_str("System is up\r\n");
     bluetooth_task();
-    for (size_t i = 0; i < 5; i++) {
+    for (size_t i = 0; i < 6; i++) {
         mock_uart_clear_tx();
         mock_uart_push_rx_str("OK\r\n");
         mock_advance_ms(40);
@@ -682,7 +692,7 @@ static void test_nonblocking_wake_from_sleep_connect(void) {
 
 /* 15. Non-blocking wake from BT_STATE_SLEEP for pairing: 0 wait_ms, PC2 LOW -> +10ms HIGH -> +250ms KEYBOARD -> +40ms DISCOVER */
 static void test_nonblocking_wake_from_sleep_pairing(void) {
-    init_to_done("Connected\r\n");
+    init_to_done("Disconnect\r\n");
 
     mock_uart_push_rx_str("+EVENT:0080\r\n");
     bluetooth_task();
@@ -819,27 +829,41 @@ static void test_rx_drain_edge_cases(void) {
     bluetooth_task(); /* reads "AGE:07\r\n" -> completes "+LEDPAGE:07" */
     assert(bluetooth_keyboard_leds() == 0x07U);
 
-    /* Oversized >64-byte line (even containing "Connected") must be dropped cleanly
+    /* Oversized >128-byte line (even containing "Connected") must be dropped cleanly
      * without buffer overflow and without corrupting the subsequent valid line! */
-    char long_line[96];
-    memset(long_line, 'X', 70);
+    char long_line[160];
+    memset(long_line, 'X', 134);
     memcpy(long_line + 10, "Connected", 9);
-    long_line[70] = '\r';
-    long_line[71] = '\n';
-    long_line[72] = '\0';
+    long_line[134] = '\r';
+    long_line[135] = '\n';
+    long_line[136] = '\0';
     mock_uart_push_rx_str(long_line);
     mock_uart_push_rx_str("+LEDPAGE:05\r\n");
-    bluetooth_task();
+    bluetooth_task(); /* drains first 128 bytes */
+    bluetooth_task(); /* finishes oversized line + parses +LEDPAGE:05 */
     assert(!bluetooth_is_connected()); /* oversized line with "Connected" was dropped */
     assert(bluetooth_keyboard_leds() == 0x05U); /* subsequent valid line parsed cleanly */
 
-    /* Exact boundary: 63-byte valid line fits in 64-byte buffer (63 chars + NUL) */
-    char exact_line[66];
-    memset(exact_line, ' ', 54);
-    memcpy(exact_line + 54, "Connected", 9); /* total = 63 chars */
-    exact_line[63] = '\n';
-    exact_line[64] = '\0';
+    /* Exact boundary: 127-byte valid line fits in 128-byte buffer (127 chars + NUL) */
+    char exact_line[132];
+    memset(exact_line, ' ', 118);
+    memcpy(exact_line + 118, "Connected", 9); /* total = 127 chars */
+    exact_line[127] = '\n';
+    exact_line[128] = '\0';
     mock_uart_push_rx_str(exact_line);
+    bluetooth_task();
+    assert(bluetooth_is_connected());
+
+    /* Regression test: self-healing AT+CONN? probe when fresh pairing drops +EVENT:0004 */
+    bt_uart_start_pairing(1);
+    mock_advance_ms(40);
+    bluetooth_task(); /* sends AT+DISCOVER=2 */
+    mock_uart_clear_tx();
+    report_keyboard_t kb_probe = {.mods = 0x00, .reserved = 0x00, .keys = {0x04, 0, 0, 0, 0, 0}};
+    mock_advance_ms(1600);
+    bluetooth_send_keyboard(&kb_probe);
+    assert(tx_equals_str("AT+CONN?\r\n"));
+    mock_uart_push_rx_str("Connected\r\nOK\r\n");
     bluetooth_task();
     assert(bluetooth_is_connected());
 

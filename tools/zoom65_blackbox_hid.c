@@ -113,9 +113,16 @@ static uint32_t get_le32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+static int hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
-        fprintf(stderr, "Usage: %s <info|dump-ram <out.bin>|dump-flash <out.bin>|snapshot|clear-ram|clear-flash>\n", argv[0]);
+        fprintf(stderr, "Usage: %s <info|dump-ram <out.bin>|dump-flash <out.bin>|snapshot|clear-ram|clear-flash|raw-batch>\n", argv[0]);
         return 1;
     }
 
@@ -177,6 +184,45 @@ int main(int argc, char **argv) {
             rc = 1;
         } else {
             printf("OK: %s completed.\n", argv[1]);
+        }
+    } else if (strcmp(argv[1], "raw-batch") == 0) {
+        char line[256];
+        while (fgets(line, sizeof(line), stdin) != NULL) {
+            size_t len = strlen(line);
+            while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == '\n' || line[len - 1] == ' ')) {
+                line[--len] = '\0';
+            }
+            if (len == 0) {
+                continue;
+            }
+            if (len > REPORT_LEN * 2 || (len % 2) != 0) {
+                fprintf(stderr, "ERROR: Invalid hex line length %zu\n", len);
+                rc = 1;
+                break;
+            }
+            memset(tx, 0, sizeof(tx));
+            for (size_t i = 0; i < len / 2; i++) {
+                int hi = hex_nibble(line[i * 2]);
+                int lo = hex_nibble(line[i * 2 + 1]);
+                if (hi < 0 || lo < 0) {
+                    fprintf(stderr, "ERROR: Non-hex character in input\n");
+                    rc = 1;
+                    break;
+                }
+                tx[i] = (uint8_t)((hi << 4) | lo);
+            }
+            if (rc != 0) {
+                break;
+            }
+            if (send_and_recv(dev, tx, rx) != 0) {
+                rc = 1;
+                break;
+            }
+            for (size_t i = 0; i < REPORT_LEN; i++) {
+                printf("%02X", rx[i]);
+            }
+            printf("\n");
+            fflush(stdout);
         }
     } else {
         fprintf(stderr, "Invalid arguments.\n");

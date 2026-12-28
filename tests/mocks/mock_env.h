@@ -358,6 +358,7 @@ void rgb_matrix_set_color(int index, uint8_t r, uint8_t g, uint8_t b);
 void rgb_matrix_set_color_all(uint8_t r, uint8_t g, uint8_t b);
 
 /* Weak user hooks called by zoom65_v2_wireless.c */
+void eeconfig_init_user(void);
 void keyboard_pre_init_user(void);
 void keyboard_post_init_user(void);
 void housekeeping_task_user(void);

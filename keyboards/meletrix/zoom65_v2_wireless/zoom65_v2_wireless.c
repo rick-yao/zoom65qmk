@@ -51,6 +51,14 @@ static void zoom65_set_os_mode(bool mac_mode) {
     blackbox_log(BB_EVT_OS_MODE, mac_mode ? 1U : 0U, 0U);
 }
 
+void eeconfig_init_kb(void) {
+    /* Default to Mac layout (swap LAlt/LGUI and RAlt/RGUI); Fn+Q switches to Win anytime */
+    keymap_config.swap_lalt_lgui = true;
+    keymap_config.swap_ralt_rgui = true;
+    eeconfig_update_keymap(&keymap_config);
+    eeconfig_init_user();
+}
+
 void keyboard_pre_init_kb(void) {
     /* Initialize / resume .noinit SRAM flight recorder first so every boot event is captured */
     blackbox_init();
@@ -162,6 +170,7 @@ void housekeeping_task_kb(void) {
             bt_sleep_rgb_off  = false;
             clear_keyboard();
             connection_set_host_noeeprom(CONNECTION_HOST_BLUETOOTH);
+            blackbox_log(BB_EVT_HOST_SWITCH, (uint8_t)CONNECTION_HOST_BLUETOOTH, (uint16_t)connection_get_host());
             bt_uart_start_pairing(bt_hold_channel);
         }
     }
@@ -276,6 +285,7 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
                 if (bt_hold_channel == ch && !bt_pair_triggered) {
                     clear_keyboard();
                     connection_set_host_noeeprom(CONNECTION_HOST_BLUETOOTH);
+                    blackbox_log(BB_EVT_HOST_SWITCH, (uint8_t)CONNECTION_HOST_BLUETOOTH, (uint16_t)connection_get_host());
                     bt_uart_select_and_connect(ch);
                 }
                 bt_hold_channel   = 0;
@@ -288,7 +298,9 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
                 clear_keyboard();
                 /* Only lock to USB if actually enumerated with a host; otherwise stay AUTO
                  * so pressing Fn+Space on battery or a wall charger never drops keystrokes. */
-                connection_set_host_noeeprom(usb_connected_state() ? CONNECTION_HOST_USB : CONNECTION_HOST_AUTO);
+                connection_host_t target = usb_connected_state() ? CONNECTION_HOST_USB : CONNECTION_HOST_AUTO;
+                connection_set_host_noeeprom(target);
+                blackbox_log(BB_EVT_HOST_SWITCH, (uint8_t)target, (uint16_t)connection_get_host());
             }
             return false;
         case KC_BT_DISCONN:

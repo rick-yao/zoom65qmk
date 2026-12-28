@@ -34,7 +34,7 @@
 #    define ZOOM65_BT_DEVICE_NAME "Zoom65 V2 OpenQMK"
 #endif
 
-#define BT_RX_BUF_SIZE         64U
+#define BT_RX_BUF_SIZE         128U
 #define BT_RX_MAX_PER_TASK     128U
 #define BT_TX_TIMEOUT_MS       20U
 #define BT_INIT_BOOT_WAIT_MS   1500U
@@ -51,6 +51,7 @@ typedef enum {
     BT_INIT_AT,
     BT_INIT_NAME,
     BT_INIT_VIDPID,
+    BT_INIT_AUTOIDLE,
     BT_INIT_AUTOEVENT,
     BT_INIT_EVENT_MASK,
     BT_INIT_QUERY_CONN,
@@ -92,6 +93,8 @@ static uint32_t            bt_deferred_delay  = 0;
 static bt_pending_action_t bt_pending_action  = BT_PENDING_NONE;
 static uint8_t             bt_pending_channel = 1;
 static bool                bt_boot_reconnect  = false;
+static uint32_t            bt_hid_log_timer   = 0;
+static uint32_t            bt_pair_probe_timer = 0;
 
 static const SerialConfig bt_serial_cfg = {
     .speed = ZOOM65_BT_BAUD,
@@ -165,13 +168,21 @@ static void bt_uart_drain_rx(void) {
                 bt_rx_buf[bt_rx_len] = '\0';
                 bool            prev_ready = bt_parser.system_ready;
                 bt_conn_state_t prev_state = bt_parser.state;
-                uint16_t        prev_ev    = bt_parser.last_event;
+                bool            prev_err   = bt_parser.last_error;
                 bt_parser.system_ready     = false;
-                (void)bt_parser_feed_line(&bt_parser, bt_rx_buf);
-                if (bt_parser.last_event != prev_ev) {
+                bt_parser.last_event       = 0;
+                bool matched = bt_parser_feed_line(&bt_parser, bt_rx_buf);
+                if (bt_parser.last_event != 0U) {
                     blackbox_log(BB_EVT_BT_EVENT_HEX, (uint8_t)bt_parser.state, bt_parser.last_event);
+                } else if (bt_parser.last_error && !prev_err && bt_init_step == BT_INIT_DONE) {
+                    blackbox_log(BB_EVT_BT_EVENT_HEX, (uint8_t)bt_parser.state, 0xEEEEU);
                 } else if (bt_parser.state != prev_state) {
                     blackbox_log(BB_EVT_BT_STATE, (uint8_t)bt_parser.state, bt_channel);
+                } else if (!matched && bt_init_step == BT_INIT_DONE && bt_parser.state == BT_STATE_PAIRING) {
+                    /* Diagnostic breadcrumb: capture first 2 ASCII bytes of any unexpected pairing RX line */
+                    uint16_t tag = (uint16_t)(((uint16_t)(uint8_t)bt_rx_buf[0] << 8) |
+                                              (uint8_t)(bt_rx_len > 1U ? bt_rx_buf[1] : 0U));
+                    blackbox_log(BB_EVT_BT_EVENT_HEX, (uint8_t)bt_parser.state, tag);
                 }
                 if (bt_parser.system_ready) {
                     /* Fresh "System is up" banner: if init had already timed out or finished,
@@ -221,6 +232,9 @@ static void bt_uart_service_init(void) {
             case BT_INIT_VIDPID:
                 bt_uart_write_str("AT+VIDPID=1EA8CCBB\r\n");
                 break;
+            case BT_INIT_AUTOIDLE:
+                bt_uart_write_str("AT+AUTOIDLE=DISABLE\r\n");
+                break;
             case BT_INIT_AUTOEVENT:
                 bt_uart_write_str("AT+AUTOEVENT=ENABLE\r\n");
                 break;
@@ -263,6 +277,9 @@ static void bt_uart_service_init(void) {
             bt_init_step = BT_INIT_VIDPID;
             break;
         case BT_INIT_VIDPID:
+            bt_init_step = BT_INIT_AUTOIDLE;
+            break;
+        case BT_INIT_AUTOIDLE:
             bt_init_step = BT_INIT_AUTOEVENT;
             break;
         case BT_INIT_AUTOEVENT:
@@ -400,13 +417,29 @@ uint8_t bluetooth_keyboard_leds(void) {
 }
 
 void bluetooth_send_keyboard(report_keyboard_t *report) {
-    if (report == NULL || bt_init_step != BT_INIT_DONE || bt_parser.state != BT_STATE_CONNECTED) {
+    if (report == NULL || bt_init_step != BT_INIT_DONE) {
+        return;
+    }
+    if (bt_parser.state != BT_STATE_CONNECTED) {
+        /* Self-healing probe: if the BT module paired silently without pushing +EVENT:0004,
+         * query AT+CONN? on the user's first keypress (>= 1.5 s after pairing started). */
+        if (bt_parser.state == BT_STATE_PAIRING && bt_deferred_cmd == BT_DEFERRED_NONE &&
+            (report->mods != 0U || report->keys[0] != 0U) &&
+            timer_elapsed32(bt_pair_probe_timer) >= 1500U) {
+            bt_pair_probe_timer = timer_read32();
+            bt_uart_write_str("AT+CONN?\r\n");
+        }
         return;
     }
     uint8_t frame[18];
     size_t  n = bt_encode_hid_keyboard(frame, sizeof(frame), report->mods, report->keys);
     if (n > 0) {
         bt_uart_write(frame, n);
+        if ((report->mods != 0U || report->keys[0] != 0U) &&
+            (bt_hid_log_timer == 0U || timer_elapsed32(bt_hid_log_timer) >= 1000U)) {
+            bt_hid_log_timer = timer_read32();
+            blackbox_log(BB_EVT_BT_CMD, 7U, (uint16_t)(((uint16_t)report->mods << 8) | report->keys[0]));
+        }
     }
 }
 
@@ -477,6 +510,9 @@ void bt_uart_select_and_connect(uint8_t channel) {
     if (channel < 1U || channel > 3U) {
         return;
     }
+    if (bt_init_step == BT_INIT_DONE && bt_parser.state == BT_STATE_CONNECTED && bt_channel == channel) {
+        return;
+    }
     blackbox_log(BB_EVT_BT_CMD, 1U, channel); /* 1 = connect */
     if (bt_init_step != BT_INIT_DONE) {
         bt_pending_action  = BT_PENDING_CONNECT;
@@ -501,6 +537,7 @@ void bt_uart_start_pairing(uint8_t channel) {
     }
     bool woke_from_sleep = bt_uart_prepare_channel(channel);
     bt_parser.state      = BT_STATE_PAIRING;
+    bt_pair_probe_timer  = timer_read32();
     bt_deferred_cmd      = woke_from_sleep ? BT_DEFERRED_WAKE_RELEASE_DISCOVER : BT_DEFERRED_DISCOVER;
     bt_deferred_timer    = timer_read32();
     bt_deferred_delay    = woke_from_sleep ? BT_WAKE_PULSE_LOW_MS : BT_CMD_FOLLOWUP_MS;

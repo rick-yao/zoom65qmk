@@ -62,10 +62,10 @@ static void boot_full_system(bool vbus_high, usbstate_t usb_state, int16_t adc_s
 static void finish_bt_init(bool start_connected) {
     mock_uart_push_rx_str("System is up\r\n");
     bluetooth_task();
-    for (int step = 0; step < 6; step++) {
+    for (int step = 0; step < 7; step++) {
         bluetooth_task();
         mock_advance_ms(50);
-        if (step == 5) {
+        if (step == 6) {
             mock_uart_push_rx_str(start_connected ? "Connected\r\nOK\r\n" : "Disconnect\r\nOK\r\n");
         } else {
             mock_uart_push_rx_str("OK\r\n");

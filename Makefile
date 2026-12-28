@@ -91,7 +91,7 @@ ifeq ($(UNAME_S),Darwin)
 		-framework IOKit -framework CoreFoundation \
 		-o "$(ROOT_DIR)/tools/zoom65_blackbox_hid"
 endif
-	chmod +x "$(ROOT_DIR)/tools/decode_blackbox.py" "$(ROOT_DIR)/tools/setup_deps.sh" "$(ROOT_DIR)/tools/flash_and_backup.sh"
+	chmod +x "$(ROOT_DIR)/tools/decode_blackbox.py" "$(ROOT_DIR)/tools/load_vial_profile.py" "$(ROOT_DIR)/tools/setup_deps.sh" "$(ROOT_DIR)/tools/flash_and_backup.sh"
 
 verify:
 	@MAP_ARG=""; \

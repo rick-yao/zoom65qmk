@@ -17,7 +17,7 @@
     },
     "encoder": {
         "rotary": [
-            {"pin_a": "C10", "pin_b": "C11", "resolution": 4}
+            {"pin_a": "C10", "pin_b": "C11", "resolution": 2}
         ]
     },
     "features": {

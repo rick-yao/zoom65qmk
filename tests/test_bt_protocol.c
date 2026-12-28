@@ -193,17 +193,33 @@ static void test_parser_feed_line(void) {
     assert(bt_parser_feed_line(&st, "+EVENT:20\r\n"));
     assert(st.last_event == 0x20U && st.state == BT_STATE_CONNECTED);
 
+    /* Regression test (Stock @0x08013280): +EVENT:40 / 80 / 100 are UART shallow-idle flags
+     * and MUST NOT clobber BT_STATE_CONNECTED when already connected! */
+    assert(bt_parser_feed_line(&st, "+EVENT:04\r\n"));
+    assert(st.state == BT_STATE_CONNECTED && !st.uart_asleep);
     assert(bt_parser_feed_line(&st, "+EVENT:40\r\n"));
-    assert(st.last_event == 0x40U && st.state == BT_STATE_SLEEP);
-
-    assert(bt_parser_feed_line(&st, "+EVENT:04\r\n"));
-    assert(bt_parser_feed_line(&st, "+EVENT:80\r\n"));
-    assert(st.last_event == 0x80U && st.state == BT_STATE_SLEEP);
-
+    assert(st.last_event == 0x40U && st.state == BT_STATE_CONNECTED && st.uart_asleep);
     assert(bt_parser_feed_line(&st, "+EVENT:100\r\n"));
-    assert(st.last_event == 0x100U && st.state == BT_STATE_IDLE);
+    assert(st.last_event == 0x100U && st.state == BT_STATE_CONNECTED && !st.uart_asleep);
 
-    assert(bt_parser_feed_line(&st, "+EVENT:04\r\n"));
+    /* When disconnected, +EVENT:40 / 80 enter BT_STATE_SLEEP and +EVENT:100 wakes to IDLE */
+    assert(bt_parser_feed_line(&st, "+EVENT:10\r\n"));
+    assert(st.state == BT_STATE_DISCONNECTED);
+    assert(bt_parser_feed_line(&st, "+EVENT:40\r\n"));
+    assert(st.last_event == 0x40U && st.state == BT_STATE_SLEEP && st.uart_asleep);
+    assert(bt_parser_feed_line(&st, "+EVENT:100\r\n"));
+    assert(st.last_event == 0x100U && st.state == BT_STATE_IDLE && !st.uart_asleep);
+    assert(bt_parser_feed_line(&st, "+EVENT:80\r\n"));
+    assert(st.last_event == 0x80U && st.state == BT_STATE_SLEEP && st.uart_asleep);
+
+    /* Regression test (Stock @0x080131e4 strstr+sscanf): concatenated/suffixed pairing lines */
+    assert(bt_parser_feed_line(&st, "+EVENT:02\r\n"));
+    assert(st.state == BT_STATE_PAIRING);
+    assert(bt_parser_feed_line(&st, "OK+EVENT:0004+LEDPAGE:02\r\n"));
+    assert(st.state == BT_STATE_CONNECTED && st.last_event == 0x04U && st.led_state == 0x02U && st.last_ok);
+    assert(bt_parser_feed_line(&st, "+EVENT:0002+EVENT:0004,1\r\n"));
+    assert(st.state == BT_STATE_CONNECTED && st.last_event == 0x04U);
+
     assert(bt_parser_feed_line(&st, "+EVENT:01\r\n"));
     assert(st.last_event == 0x01U && st.state == BT_STATE_IDLE);
 

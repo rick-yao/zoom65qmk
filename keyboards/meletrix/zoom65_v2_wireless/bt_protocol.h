@@ -23,6 +23,7 @@ typedef struct {
     bt_conn_state_t state;
     uint8_t         led_state;    // HID LED byte from +LEDPAGE:<hex>
     bool            system_ready; // true after "System is up"
+    bool            uart_asleep;  // true after +EVENT:0040/0080, false after +EVENT:0100
     bool            last_ok;      // true after "OK"
     bool            last_error;   // true after "ERROR"
     uint16_t        last_event;   // raw hex event from +EVENT:<hex>

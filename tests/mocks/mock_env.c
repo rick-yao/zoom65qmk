@@ -415,6 +415,7 @@ void rgb_matrix_set_color_all(uint8_t r, uint8_t g, uint8_t b) {
     }
 }
 
+void eeconfig_init_user(void) {}
 void keyboard_pre_init_user(void) {}
 void keyboard_post_init_user(void) {}
 void housekeeping_task_user(void) {}
