@@ -455,8 +455,8 @@ def check_json_consistency(keyboard_json_path: Path, vial_json_path: Path) -> Tu
         errors.append(f"Expected Vial encoder descriptors ['0,0', '0,1'], got {sorted(encoders)}")
 
     custom_kc = vial.get("customKeycodes", [])
-    if len(custom_kc) != 8:
-        errors.append(f"Expected 8 customKeycodes (QK_KB_0..QK_KB_7), found {len(custom_kc)}")
+    if len(custom_kc) != 15:
+        errors.append(f"Expected 15 customKeycodes (QK_KB_0..QK_KB_14), found {len(custom_kc)}")
 
     if errors:
         return False, "; ".join(errors)

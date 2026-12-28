@@ -9,24 +9,39 @@
   },
   "customKeycodes": [
     {
-      "name": "BT 1",
-      "title": "Bluetooth Channel 1 (Tap: Reconnect, Hold 3s: Pair)",
-      "shortName": "BT 1"
+      "name": "Mission Control",
+      "title": "F3 Mission Control in macOS (Task View in Win Mode)",
+      "shortName": "Mission Control"
     },
     {
-      "name": "BT 2",
-      "title": "Bluetooth Channel 2 (Tap: Reconnect, Hold 3s: Pair)",
-      "shortName": "BT 2"
+      "name": "Launch Pad",
+      "title": "F4 Launch Pad in macOS (File Explorer in Win Mode)",
+      "shortName": "Launch Pad"
     },
     {
-      "name": "BT 3",
-      "title": "Bluetooth Channel 3 (Tap: Reconnect, Hold 3s: Pair)",
-      "shortName": "BT 3"
+      "name": "Task View",
+      "title": "Win+Tab Task View in Windows (Mission Control in Mac Mode)",
+      "shortName": "Task View"
     },
     {
-      "name": "USB Mode",
-      "title": "Switch Output to Wired USB",
-      "shortName": "USB Mode"
+      "name": "File Explorer",
+      "title": "Win+E File Explorer in Windows (Launch Pad in Mac Mode)",
+      "shortName": "File Explorer"
+    },
+    {
+      "name": "Win Mode",
+      "title": "Switch to Windows Mode (Standard Alt/Win)",
+      "shortName": "Win Mode"
+    },
+    {
+      "name": "Mac Mode",
+      "title": "Switch to macOS Mode (Swap Alt/Cmd)",
+      "shortName": "Mac Mode"
+    },
+    {
+      "name": "Lamp Test",
+      "title": "Cycle Full-Board RGB Lamp Test (White/R/G/B/Off)",
+      "shortName": "Lamp Test"
     },
     {
       "name": "Deep Sleep",
@@ -34,8 +49,28 @@
       "shortName": "Deep Sleep"
     },
     {
+      "name": "Out Usb",
+      "title": "Switch Output to Wired USB",
+      "shortName": "Out Usb"
+    },
+    {
+      "name": "Bluetooth 1",
+      "title": "Bluetooth Channel 1 (Tap: Reconnect, Hold 3s: Pair)",
+      "shortName": "BT 1"
+    },
+    {
+      "name": "Bluetooth 2",
+      "title": "Bluetooth Channel 2 (Tap: Reconnect, Hold 3s: Pair)",
+      "shortName": "BT 2"
+    },
+    {
+      "name": "Bluetooth 3",
+      "title": "Bluetooth Channel 3 (Tap: Reconnect, Hold 3s: Pair)",
+      "shortName": "BT 3"
+    },
+    {
       "name": "Bat Check",
-      "title": "Hold to Display Battery Level on Number Row",
+      "title": "Hold to Display Battery Level on Number Row (1..0)",
       "shortName": "Bat Check"
     },
     {
@@ -45,7 +80,7 @@
     },
     {
       "name": "Boot DFU",
-      "title": "Reboot into AT32 ROM USB DFU Bootloader",
+      "title": "Reboot into AT32 ROM USB DFU Bootloader (USB Only)",
       "shortName": "Boot DFU"
     }
   ],

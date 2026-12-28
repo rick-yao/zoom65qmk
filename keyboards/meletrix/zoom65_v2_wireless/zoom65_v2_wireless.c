@@ -20,6 +20,20 @@ static bool     bat_check_active   = false;
 static bool     prev_usb_enumerated = false;
 static bool     low_bat_rgb_cutoff = false;
 static bool     bt_sleep_rgb_off   = false;
+static uint8_t  lamp_test_stage    = 0; /* 0=off, 1=White, 2=Red, 3=Green, 4=Blue */
+static bool     lamp_test_restore_off = false;
+static uint16_t active_os_keycode  = KC_NO;
+
+static bool zoom65_is_mac_mode(void) {
+    return keymap_config.swap_lalt_lgui;
+}
+
+static void zoom65_set_os_mode(bool mac_mode) {
+    keymap_config.swap_lalt_lgui = mac_mode;
+    keymap_config.swap_ralt_rgui = mac_mode;
+    eeconfig_update_keymap(&keymap_config);
+    clear_keyboard();
+}
 
 void keyboard_pre_init_kb(void) {
     /* Immediately pull PB2 and all 5 active-high RGB row PMOS gates LOW before rgb_matrix_init() */
@@ -74,7 +88,7 @@ void housekeeping_task_kb(void) {
 
 #ifdef RGB_MATRIX_ENABLE
     /* Gate PB2 RGB power rail + TMR1/TMR3 scan timers to eliminate idle drain */
-    bool need_rgb_power = rgb_matrix_is_enabled() && !low_bat_rgb_cutoff && !bt_sleep_rgb_off;
+    bool need_rgb_power = (rgb_matrix_is_enabled() || lamp_test_stage != 0U) && !low_bat_rgb_cutoff && !bt_sleep_rgb_off;
     my9373_set_power(need_rgb_power);
 #endif
 
@@ -129,6 +143,53 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
     }
 
     switch (keycode) {
+        case KC_ZOOM_MCTL:
+        case KC_ZOOM_TASK:
+        case KC_ZOOM_LPAD:
+        case KC_ZOOM_EXPL: {
+            if (record->event.pressed) {
+                if (active_os_keycode != KC_NO) {
+                    unregister_code16(active_os_keycode);
+                }
+                bool is_mac  = zoom65_is_mac_mode();
+                bool is_mctl = (keycode == KC_ZOOM_MCTL || keycode == KC_ZOOM_TASK);
+                if (is_mctl) {
+                    active_os_keycode = is_mac ? KC_MISSION_CONTROL : LGUI(KC_TAB);
+                } else {
+                    active_os_keycode = is_mac ? KC_LAUNCHPAD : LGUI(KC_E);
+                }
+                register_code16(active_os_keycode);
+            } else if (active_os_keycode != KC_NO) {
+                unregister_code16(active_os_keycode);
+                active_os_keycode = KC_NO;
+            }
+            return false;
+        }
+        case KC_WIN_MODE:
+            if (record->event.pressed) {
+                zoom65_set_os_mode(false);
+            }
+            return false;
+        case KC_MAC_MODE:
+            if (record->event.pressed) {
+                zoom65_set_os_mode(true);
+            }
+            return false;
+        case KC_LAMP_TEST:
+            if (record->event.pressed) {
+                uint8_t next = (uint8_t)((lamp_test_stage + 1U) % 5U);
+#ifdef RGB_MATRIX_ENABLE
+                if (lamp_test_stage == 0U && !rgb_matrix_is_enabled()) {
+                    lamp_test_restore_off = true;
+                    rgb_matrix_enable_noeeprom();
+                } else if (next == 0U && lamp_test_restore_off) {
+                    lamp_test_restore_off = false;
+                    rgb_matrix_disable_noeeprom();
+                }
+#endif
+                lamp_test_stage = next;
+            }
+            return false;
         case KC_BT_HOST1:
         case KC_BT_HOST2:
         case KC_BT_HOST3: {
@@ -186,6 +247,15 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
 #ifdef RGB_MATRIX_ENABLE
 bool rgb_matrix_indicators_kb(void) {
     if (!rgb_matrix_indicators_user()) {
+        return false;
+    }
+
+    /* Stock Lamp Test override: cycle White -> Red -> Green -> Blue across all 71 LEDs */
+    if (lamp_test_stage != 0U) {
+        uint8_t r = (lamp_test_stage == 1U || lamp_test_stage == 2U) ? 255U : 0U;
+        uint8_t g = (lamp_test_stage == 1U || lamp_test_stage == 3U) ? 255U : 0U;
+        uint8_t b = (lamp_test_stage == 1U || lamp_test_stage == 4U) ? 255U : 0U;
+        rgb_matrix_set_color_all(r, g, b);
         return false;
     }
 
