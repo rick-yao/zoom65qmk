@@ -55,3 +55,21 @@ make all
   - `Fn + B`：按住查看电池电量（数字行 `1..0` 10 格灯显）
   - `Fn + V`：断开当前蓝牙主机
 - **导入个人键位**：刷机后可在 Vial 客户端点击 `File -> Load saved layout...` 导入自己的 `.vil` 配置文件。
+
+## 内置黑匣子日志（免实时抓包，支持死机断电保留）
+
+- **方案 A**：1 KB `.blackbox_noinit` 环形日志（`0x20007C00..0x20007FFF`），记录最近 120 条关键状态事件，软重启不丢失、零 Flash 损耗。
+- **方案 B**：独立 2 KB 崩溃落盘扇区（`0x0803C000..0x0803C7FF`，扇区 120），发生 `HardFault`/`BusFault`/`MemManage`/`UsageFault` 时自动断灯并保存完整寄存器现场 + 环形日志，断电不丢失。
+- **读取日志命令**（复用 Vial Raw HID，无需额外 USB 端点）：
+  ```bash
+  make tools
+  ./tools/zoom65_blackbox_hid info                      # 查看实时遥测与黑匣子状态
+  python3 ./tools/decode_blackbox.py --live-ram         # 解码当前内存环形日志
+  python3 ./tools/decode_blackbox.py --live-flash       # 解码已落盘的崩溃/快照日志（自动反查代码行号）
+  ./tools/zoom65_blackbox_hid snapshot                  # 手动保存当前日志快照到 Flash
+  ```
+- **极端死机离线提取**（进入 DFU 后）：
+  ```bash
+  dfu-util -d 2e3c:df11 -a 0 -s 0x0803C000:0x400 -U crash.bin
+  python3 ./tools/decode_blackbox.py crash.bin
+  ```

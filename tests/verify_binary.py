@@ -125,8 +125,9 @@ def check_vector_table(bin_path: Path, syms: Dict[str, Tuple[int, str]]) -> Tupl
     if unhandled_sym:
         unhandled_addr = syms[unhandled_sym][0] | 1
 
-    # AT32F415 vector offsets: (16 + IRQ) * 4
+    # AT32F415 vector offsets: (16 + IRQ) * 4; HardFault is exception #3 @ 0x0C
     required_irqs = [
+        ("HardFault (Exc 3)", 0x0C),
         ("TMR3 (IRQ 29)", 0xB4),
         ("USART2 (IRQ 38)", 0xD8),
         ("OTGFS1 (IRQ 67)", 0x14C),
@@ -320,6 +321,7 @@ def check_required_symbols(
         ("Internal Flash EEPROM (EFLD1)", ["EFLD1", "backing_store_init"]),
         ("Vial keyboard_definition", ["keyboard_definition", "vial_keyboard_definition"]),
         ("Early boot & DFU", ["__early_init", "enter_bootloader_mode_if_requested"]),
+        ("Blackbox flight recorder", ["blackbox_log", "blackbox_handle_raw_hid", "blackbox_fault_c"]),
     ]
 
     map_text = map_path.read_text(errors="ignore") if (map_path and map_path.is_file()) else ""

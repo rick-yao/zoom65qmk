@@ -7,6 +7,7 @@
 #include <hal.h>
 #include <string.h>
 
+#include "blackbox.h"
 #include "bluetooth.h"
 #include "gpio.h"
 #include "host.h"
@@ -162,13 +163,21 @@ static void bt_uart_drain_rx(void) {
         if (ch == '\r' || ch == '\n') {
             if (!bt_rx_overflow && bt_rx_len > 0) {
                 bt_rx_buf[bt_rx_len] = '\0';
-                bool prev_ready      = bt_parser.system_ready;
-                bt_parser.system_ready = false;
+                bool            prev_ready = bt_parser.system_ready;
+                bt_conn_state_t prev_state = bt_parser.state;
+                uint16_t        prev_ev    = bt_parser.last_event;
+                bt_parser.system_ready     = false;
                 (void)bt_parser_feed_line(&bt_parser, bt_rx_buf);
+                if (bt_parser.last_event != prev_ev) {
+                    blackbox_log(BB_EVT_BT_EVENT_HEX, (uint8_t)bt_parser.state, bt_parser.last_event);
+                } else if (bt_parser.state != prev_state) {
+                    blackbox_log(BB_EVT_BT_STATE, (uint8_t)bt_parser.state, bt_channel);
+                }
                 if (bt_parser.system_ready) {
                     /* Fresh "System is up" banner: if init had already timed out or finished,
                      * re-run AT setup so AT+AUTOEVENT=ENABLE / AT+EVENT=00FF are never lost. */
                     if (bt_init_step == BT_INIT_DONE) {
+                        blackbox_log(BB_EVT_BT_CMD, 6U, bt_channel); /* 6 = reinit */
                         bt_uart_restart_init();
                     }
                 } else {
@@ -264,6 +273,7 @@ static void bt_uart_service_init(void) {
             break;
         case BT_INIT_QUERY_CONN:
             bt_init_step = BT_INIT_DONE;
+            blackbox_log(BB_EVT_BT_INIT_STEP, (uint8_t)BT_INIT_DONE, (uint16_t)bt_parser.state);
             if (bt_pending_action == BT_PENDING_PAIR) {
                 bt_pending_action = BT_PENDING_NONE;
                 bt_uart_start_pairing(bt_pending_channel);
@@ -455,6 +465,7 @@ static bool bt_uart_prepare_channel(uint8_t channel) {
         /* Start non-blocking 10 ms LOW pulse on PC2 (released in bt_uart_service_deferred) */
         gpio_write_pin_low(ZOOM65_BT_WAKE_PIN);
         bt_parser.state = BT_STATE_IDLE;
+        blackbox_log(BB_EVT_BT_CMD, 5U, channel); /* 5 = wake */
         return true;
     }
 
@@ -466,6 +477,7 @@ void bt_uart_select_and_connect(uint8_t channel) {
     if (channel < 1U || channel > 3U) {
         return;
     }
+    blackbox_log(BB_EVT_BT_CMD, 1U, channel); /* 1 = connect */
     if (bt_init_step != BT_INIT_DONE) {
         bt_pending_action  = BT_PENDING_CONNECT;
         bt_pending_channel = channel;
@@ -481,6 +493,7 @@ void bt_uart_start_pairing(uint8_t channel) {
     if (channel < 1U || channel > 3U) {
         return;
     }
+    blackbox_log(BB_EVT_BT_CMD, 2U, channel); /* 2 = pair */
     if (bt_init_step != BT_INIT_DONE) {
         bt_pending_action  = BT_PENDING_PAIR;
         bt_pending_channel = channel;
@@ -502,12 +515,14 @@ void bt_uart_request_boot_reconnect(void) {
 }
 
 void bt_uart_disconnect(void) {
+    blackbox_log(BB_EVT_BT_CMD, 3U, bt_channel); /* 3 = disconnect */
     bt_deferred_cmd = BT_DEFERRED_NONE;
     bt_uart_write_str("AT+DISCONN\r\n");
     bt_parser.state = BT_STATE_DISCONNECTED;
 }
 
 void bt_uart_enter_deepsleep(void) {
+    blackbox_log(BB_EVT_BT_CMD, 4U, bt_channel); /* 4 = deepsleep */
     /* Stock firmware @0x08012860: send AT+DISCONN, wait 800 ms, then AT+DEEPSLEEP */
     bt_uart_write_str("AT+DISCONN\r\n");
     bt_parser.state   = BT_STATE_DISCONNECTED;

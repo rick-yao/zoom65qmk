@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "zoom65_v2_wireless.h"
+#include "blackbox.h"
 #include "bt_uart.h"
 #include "battery.h"
 #include "connection.h"
@@ -21,6 +22,8 @@ static bool     bt_pair_triggered     = false;
 static bool     bat_check_active      = false;
 static bool     prev_usb_enumerated   = false;
 static bool     usb_was_enumerated    = false;
+static uint8_t  prev_usb_drv_state    = 0xFFU;
+static bool     prev_rgb_power_req    = true;
 static bool     low_bat_rgb_cutoff    = false;
 static bool     bt_sleep_rgb_off      = false;
 static uint8_t  lamp_test_stage       = 0; /* 0=off, 1=White, 2=Red, 3=Green, 4=Blue */
@@ -45,9 +48,12 @@ static void zoom65_set_os_mode(bool mac_mode) {
     keymap_config.swap_ralt_rgui = mac_mode;
     eeconfig_update_keymap(&keymap_config);
     clear_keyboard();
+    blackbox_log(BB_EVT_OS_MODE, mac_mode ? 1U : 0U, 0U);
 }
 
 void keyboard_pre_init_kb(void) {
+    /* Initialize / resume .noinit SRAM flight recorder first so every boot event is captured */
+    blackbox_init();
     /* Immediately pull PB2 and all 5 active-high RGB row PMOS gates LOW before rgb_matrix_init() */
     my9373_early_gpio_safe();
     /* Initialize VBUS / CHRG# / ADC1 before rgb_matrix_init() */
@@ -62,6 +68,12 @@ void keyboard_post_init_kb(void) {
     connection_set_host_noeeprom(CONNECTION_HOST_AUTO);
     prev_usb_enumerated = usb_connected_state();
     usb_was_enumerated  = prev_usb_enumerated;
+    prev_usb_drv_state  = (uint8_t)USB_DRIVER.state;
+    prev_rgb_power_req  = true;
+
+    blackbox_log(BB_EVT_BOOT,
+                 (uint8_t)(((battery_is_usb_present() ? 1U : 0U) << 1) | (prev_usb_enumerated ? 1U : 0U)),
+                 (uint16_t)blackbox_get_ram_store()->hdr.boot_count);
 
     if (!prev_usb_enumerated) {
         bt_uart_request_boot_reconnect();
@@ -82,12 +94,18 @@ void housekeeping_task_kb(void) {
         usb_was_enumerated = true;
     }
 
+    if ((uint8_t)USB_DRIVER.state != prev_usb_drv_state) {
+        prev_usb_drv_state = (uint8_t)USB_DRIVER.state;
+        blackbox_log(BB_EVT_USB_STATE, prev_usb_drv_state, usb_present ? 1U : 0U);
+    }
+
     /* Track runtime USB hot-plug/unplug transitions */
     if (prev_usb_enumerated && !usb_enumerated) {
         /* USB unplugged: clear USB key state, return from manual USB lock to AUTO, reconnect BT */
         clear_keyboard();
         if (connection_get_host_raw() == CONNECTION_HOST_USB) {
             connection_set_host_noeeprom(CONNECTION_HOST_AUTO);
+            blackbox_log(BB_EVT_HOST_SWITCH, (uint8_t)CONNECTION_HOST_AUTO, (uint16_t)connection_get_host());
         }
         bt_uart_request_boot_reconnect();
     }
@@ -98,12 +116,16 @@ void housekeeping_task_kb(void) {
 
     /* Low-battery RGB cutoff with hysteresis (prevent LiPo brown-out during Flash writes) */
     uint16_t bat_mv = battery_get_mv();
+    bool     prev_low = low_bat_rgb_cutoff;
     if (usb_present || battery_is_charging()) {
         low_bat_rgb_cutoff = false;
     } else if (bat_mv > 0U && bat_mv < BAT_LOW_CUTOFF_MV) {
         low_bat_rgb_cutoff = true;
     } else if (bat_mv >= BAT_LOW_RECOVER_MV) {
         low_bat_rgb_cutoff = false;
+    }
+    if (low_bat_rgb_cutoff != prev_low) {
+        blackbox_log(BB_EVT_BAT_LOW_CUTOFF, low_bat_rgb_cutoff ? 1U : 0U, bat_mv);
     }
 
 #ifdef RGB_MATRIX_ENABLE
@@ -124,6 +146,12 @@ void housekeeping_task_kb(void) {
 
     /* Gate PB2 RGB power rail + TMR1/TMR3 scan timers to eliminate idle drain */
     bool need_rgb_power = rgb_matrix_is_enabled() && !low_bat_rgb_cutoff && !bt_sleep_rgb_off && !usb_pc_asleep;
+    if (need_rgb_power != prev_rgb_power_req) {
+        prev_rgb_power_req = need_rgb_power;
+        uint16_t reason    = (uint16_t)((usb_pc_asleep ? 1U : 0U) | (low_bat_rgb_cutoff ? 2U : 0U) |
+                                     (bt_sleep_rgb_off ? 4U : 0U));
+        blackbox_log(BB_EVT_RGB_POWER, need_rgb_power ? 1U : 0U, reason);
+    }
     my9373_set_power(need_rgb_power);
 #endif
 
@@ -281,7 +309,9 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
         case KC_ZOOM_DFU:
             if (record->event.pressed) {
                 /* Refuse to enter USB ROM DFU when unplugged so keyboard can never lock out on battery */
-                if (battery_is_usb_present()) {
+                bool usb_vbus = battery_is_usb_present();
+                blackbox_log(BB_EVT_DFU_JUMP, usb_vbus ? 1U : 0U, usb_vbus ? 1U : 0U);
+                if (usb_vbus) {
                     reset_keyboard();
                 }
             }
@@ -291,6 +321,21 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
     }
     return true;
 }
+
+#ifdef RAW_ENABLE
+void raw_hid_receive_kb(uint8_t *data, uint8_t length) {
+    if (blackbox_handle_raw_hid(data, length,
+                                battery_get_mv(),
+                                (uint8_t)bt_uart_get_state(),
+                                bt_uart_get_channel(),
+                                (uint8_t)USB_DRIVER.state)) {
+        return;
+    }
+    if (data != NULL && length > 0U) {
+        data[0] = 0xFFU; /* VIA id_unhandled */
+    }
+}
+#endif
 
 #ifdef RGB_MATRIX_ENABLE
 bool rgb_matrix_indicators_kb(void) {

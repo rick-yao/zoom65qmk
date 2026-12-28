@@ -7,9 +7,9 @@ QMK_BIN  := $(ROOT_DIR)/.venv/bin/qmk
 PYTHON   := $(ROOT_DIR)/.venv/bin/python3
 BUILD_OUT := $(ROOT_DIR)/build
 
-.PHONY: all sync build test verify clean
+.PHONY: all sync build test verify tools clean
 
-all: test build verify
+all: test build verify tools
 
 sync:
 	rm -rf "$(KB_DST)"
@@ -42,23 +42,35 @@ test:
 		"$(ROOT_DIR)/tests/test_battery.c" "$(KB_SRC)/battery.c" \
 		-o "$(ROOT_DIR)/tests/bin/test_battery" && \
 	"$(ROOT_DIR)/tests/bin/test_battery" && \
-	clang $$CFLAGS -I"$(ROOT_DIR)/tests/mocks" -I"$(KB_SRC)" \
-		"$(ROOT_DIR)/tests/test_bt_uart.c" "$(KB_SRC)/bt_uart.c" "$(KB_SRC)/bt_protocol.c" "$(ROOT_DIR)/tests/mocks/mock_env.c" \
+	clang $$CFLAGS -I"$(ROOT_DIR)/tests/mocks" -I"$(KB_SRC)" -DBLACKBOX_HOST_TEST \
+		"$(ROOT_DIR)/tests/test_blackbox.c" "$(KB_SRC)/blackbox.c" "$(ROOT_DIR)/tests/mocks/mock_env.c" \
+		-o "$(ROOT_DIR)/tests/bin/test_blackbox" && \
+	"$(ROOT_DIR)/tests/bin/test_blackbox" && \
+	clang $$CFLAGS -I"$(ROOT_DIR)/tests/mocks" -I"$(KB_SRC)" -DBLACKBOX_HOST_TEST \
+		"$(ROOT_DIR)/tests/test_bt_uart.c" "$(KB_SRC)/bt_uart.c" "$(KB_SRC)/bt_protocol.c" "$(KB_SRC)/blackbox.c" "$(ROOT_DIR)/tests/mocks/mock_env.c" \
 		-o "$(ROOT_DIR)/tests/bin/test_bt_uart" && \
 	"$(ROOT_DIR)/tests/bin/test_bt_uart" && \
-	clang $$CFLAGS -I"$(ROOT_DIR)/tests/mocks" -I"$(KB_SRC)" -include "$(KB_SRC)/config.h" \
-		"$(ROOT_DIR)/tests/test_battery_runtime.c" "$(KB_SRC)/battery.c" "$(ROOT_DIR)/tests/mocks/mock_env.c" \
+	clang $$CFLAGS -I"$(ROOT_DIR)/tests/mocks" -I"$(KB_SRC)" -DBLACKBOX_HOST_TEST -include "$(KB_SRC)/config.h" \
+		"$(ROOT_DIR)/tests/test_battery_runtime.c" "$(KB_SRC)/battery.c" "$(KB_SRC)/blackbox.c" "$(ROOT_DIR)/tests/mocks/mock_env.c" \
 		-o "$(ROOT_DIR)/tests/bin/test_battery_runtime" && \
 	"$(ROOT_DIR)/tests/bin/test_battery_runtime" && \
 	clang $$CFLAGS -I"$(ROOT_DIR)/tests/mocks" -I"$(KB_SRC)" \
 		"$(ROOT_DIR)/tests/test_my9373_rgb.c" "$(KB_SRC)/my9373_rgb.c" "$(KB_SRC)/my9373_protocol.c" "$(ROOT_DIR)/tests/mocks/mock_env.c" \
 		-o "$(ROOT_DIR)/tests/bin/test_my9373_rgb" && \
 	"$(ROOT_DIR)/tests/bin/test_my9373_rgb" && \
-	clang $$CFLAGS -DRGB_MATRIX_ENABLE -I"$(ROOT_DIR)/tests/mocks" -I"$(KB_SRC)" -include "$(KB_SRC)/config.h" \
-		"$(ROOT_DIR)/tests/test_zoom65_logic.c" "$(KB_SRC)/zoom65_v2_wireless.c" "$(KB_SRC)/bt_uart.c" "$(KB_SRC)/bt_protocol.c" \
+	clang $$CFLAGS -DRGB_MATRIX_ENABLE -DBLACKBOX_HOST_TEST -I"$(ROOT_DIR)/tests/mocks" -I"$(KB_SRC)" -include "$(KB_SRC)/config.h" \
+		"$(ROOT_DIR)/tests/test_zoom65_logic.c" "$(KB_SRC)/zoom65_v2_wireless.c" "$(KB_SRC)/blackbox.c" "$(KB_SRC)/bt_uart.c" "$(KB_SRC)/bt_protocol.c" \
 		"$(KB_SRC)/battery.c" "$(KB_SRC)/my9373_rgb.c" "$(KB_SRC)/my9373_protocol.c" "$(ROOT_DIR)/tests/mocks/mock_env.c" \
 		-o "$(ROOT_DIR)/tests/bin/test_zoom65_logic" && \
 	"$(ROOT_DIR)/tests/bin/test_zoom65_logic"
+
+tools:
+	SDK=$$(xcrun --show-sdk-path); \
+	clang -std=c11 -O2 -Wall -Wextra -Werror -isysroot "$$SDK" \
+		"$(ROOT_DIR)/tools/zoom65_blackbox_hid.c" \
+		-framework IOKit -framework CoreFoundation \
+		-o "$(ROOT_DIR)/tools/zoom65_blackbox_hid" && \
+	chmod +x "$(ROOT_DIR)/tools/decode_blackbox.py"
 
 verify:
 	@MAP_ARG=""; \

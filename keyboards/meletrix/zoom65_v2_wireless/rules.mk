@@ -20,6 +20,7 @@ ANALOG_DRIVER_REQUIRED = yes
 
 # Keyboard hardware modules
 SRC += \
+    blackbox.c \
     bt_protocol.c \
     bt_uart.c \
     battery.c \

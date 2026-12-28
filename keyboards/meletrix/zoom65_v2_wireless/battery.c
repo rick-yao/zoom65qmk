@@ -6,6 +6,7 @@
 #ifndef ZOOM65_HOST_TEST
 #    include <hal.h>
 #    include "analog.h"
+#    include "blackbox.h"
 #    include "gpio.h"
 #    include "timer.h"
 
@@ -91,6 +92,11 @@ static void battery_update_chrg_debounce(bool raw_charging) {
         if (++chrg_debounce_cnt >= BATTERY_CHRG_DEBOUNCE_CNT) {
             chrg_debounced    = raw_charging;
             chrg_debounce_cnt = 0;
+#ifndef ZOOM65_HOST_TEST
+            blackbox_log(BB_EVT_BAT_SAMPLE,
+                         (uint8_t)((cached_level_10 & 0x7FU) | (chrg_debounced ? 0x80U : 0U)),
+                         cached_mv);
+#endif
         }
     } else {
         chrg_debounce_cnt = 0;
@@ -103,8 +109,14 @@ static void battery_publish_accum(uint32_t sum) {
     if (scaled > 4095U) {
         scaled = 4095U;
     }
-    cached_mv       = battery_adc_to_mv((uint16_t)scaled);
-    cached_level_10 = battery_mv_to_level_10(cached_mv);
+    uint8_t prev_lvl = cached_level_10;
+    cached_mv        = battery_adc_to_mv((uint16_t)scaled);
+    cached_level_10  = battery_mv_to_level_10(cached_mv);
+    if (cached_level_10 != prev_lvl) {
+        blackbox_log(BB_EVT_BAT_SAMPLE,
+                     (uint8_t)((cached_level_10 & 0x7FU) | (chrg_debounced ? 0x80U : 0U)),
+                     cached_mv);
+    }
 }
 
 static void battery_sample_burst_init(void) {
