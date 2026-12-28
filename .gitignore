@@ -1,17 +1,38 @@
-# Upstream Vial-QMK build tree & local Python environment
+# Upstream Vial-QMK tree & local build environments
 vial-qmk/
 .venv/
 .toolchain/
+
+# Firmware & host tool build artifacts
 build/
+tests/bin/
+tools/zoom65_blackbox_hid
 *.bin
 *.hex
 *.elf
 *.map
 *.o
 *.d
-.DS_Store
-__pycache__/
-*.pyc
-tests/bin/
+*.dSYM/
+
+# Factory Flash backups & Blackbox diagnostic dumps (never commit UID or dumps)
+*factory*.bin
+*backup*.bin
+blackbox_*.bin
+*.dump
+
+# Personal Vial / VIA keymap profiles
 profiles/*.vil
-tools/zoom65_blackbox_hid
+profiles/*.json
+
+# Python caches
+__pycache__/
+*.py[cod]
+
+# OS & editor files
+.DS_Store
+._*
+.vscode/
+.idea/
+*.swp
+*~
