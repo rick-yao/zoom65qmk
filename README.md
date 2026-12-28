@@ -13,16 +13,25 @@
 ## 快速命令
 
 ```bash
-# 运行全部主机端 C 单元测试（含 ASan + UBSan）
+# 新环境一键拉取锁定版本的 vial-qmk / 子模块与 Python 依赖（版本定义见 versions.lock）
+make setup
+
+# 查看当前上游 vial-qmk 与工具链锁定状态
+make deps-status
+
+# 一键升级至最新上游 vial-qmk、更新 versions.lock 并自动运行全套测试与二进制安全校验
+make upgrade-vial
+
+# 运行全部 8 套主机端 C 单元测试与集成测试（含 ASan + UBSan）
 make test
 
 # 编译 ARM Cortex-M4 固件（输出至 build/）
 make build
 
-# 运行编译产物静态安全审计（检查向量表、16MHz 时钟寄存器、Flash 边界、Vial JSON）
+# 运行编译产物 7 项静态安全审计（体积/向量表/HardFault/16MHz 时钟/栈帧<=200B/Vial JSON）
 make verify
 
-# 一键全部执行（单元测试 + 编译 + 二进制验证）
+# 一键全部执行（测试 + 编译 + 验证 + macOS 工具）
 make all
 ```
 

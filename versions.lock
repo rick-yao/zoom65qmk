@@ -1,0 +1,16 @@
+# Pinned upstream dependencies for reproducible builds (managed by tools/setup_deps.sh)
+VIAL_QMK_REPO="https://github.com/vial-kb/vial-qmk.git"
+VIAL_QMK_BRANCH="vial"
+VIAL_QMK_COMMIT="dd43959ae5c08d8a28d38a1acf7b04e86b14a344"
+
+# Required submodules (auto-checked out at the exact gitlinks referenced by VIAL_QMK_COMMIT)
+VIAL_QMK_SUBMODULES="lib/chibios lib/chibios-contrib lib/lufa lib/printf"
+
+# Recorded submodule commits for VIAL_QMK_COMMIT (informational lock record)
+SUBMODULE_CHIBIOS_COMMIT="8bd61b804303f1614d574546c2dd735eeabb09f5"
+SUBMODULE_CHIBIOS_CONTRIB_COMMIT="3ac181e4ca5cafddaf8b472baa1d09c2b24c77b6"
+SUBMODULE_LUFA_COMMIT="549b97320d515bfca2f95c145a67bd13be968faa"
+SUBMODULE_PRINTF_COMMIT="c2e3b4e10d281e7f0f694d3ecbd9f320977288cc"
+
+# QMK CLI version for .venv
+QMK_CLI_VERSION="1.2.0"

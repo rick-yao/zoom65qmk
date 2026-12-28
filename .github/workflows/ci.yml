@@ -1,0 +1,52 @@
+name: CI — Unit Tests, ARM Firmware Build & Safety Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-build-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host Clang & ARM GCC toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            gcc-arm-none-eabi \
+            libnewlib-arm-none-eabi \
+            binutils-arm-none-eabi \
+            python3-venv
+
+      - name: Run shell & Python syntax checks
+        run: |
+          bash -n tools/flash_and_backup.sh
+          bash -n tools/setup_deps.sh
+          python3 -m py_compile tests/verify_binary.py tools/decode_blackbox.py
+
+      - name: Run all 8 C unit & integration test suites (ASan + UBSan)
+        run: make test
+
+      - name: Bootstrap pinned vial-qmk & QMK CLI from versions.lock
+        run: make setup
+
+      - name: Compile ARM Cortex-M4 Vial firmware
+        run: make build
+
+      - name: Run 7-point ELF, clock, stack-budget & JSON safety audit
+        run: make verify
+
+      - name: Upload verified firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zoom65-v2-wireless-vial-firmware
+          path: |
+            build/meletrix_zoom65_v2_wireless_vial.bin
+            build/meletrix_zoom65_v2_wireless_vial.hex
+            build/meletrix_zoom65_v2_wireless_vial.elf

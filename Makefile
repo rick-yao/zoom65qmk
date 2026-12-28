@@ -1,15 +1,36 @@
-ROOT_DIR := $(CURDIR)
-VIAL_QMK := $(ROOT_DIR)/vial-qmk
-KB_REL   := keyboards/meletrix/zoom65_v2_wireless
-KB_SRC   := $(ROOT_DIR)/$(KB_REL)
-KB_DST   := $(VIAL_QMK)/$(KB_REL)
-QMK_BIN  := $(ROOT_DIR)/.venv/bin/qmk
-PYTHON   := $(ROOT_DIR)/.venv/bin/python3
+ROOT_DIR  := $(CURDIR)
+VIAL_QMK  := $(ROOT_DIR)/vial-qmk
+KB_REL    := keyboards/meletrix/zoom65_v2_wireless
+KB_SRC    := $(ROOT_DIR)/$(KB_REL)
+KB_DST    := $(VIAL_QMK)/$(KB_REL)
+QMK_BIN   := $(if $(wildcard $(ROOT_DIR)/.venv/bin/qmk),$(ROOT_DIR)/.venv/bin/qmk,qmk)
+PYTHON    := $(if $(wildcard $(ROOT_DIR)/.venv/bin/python3),$(ROOT_DIR)/.venv/bin/python3,python3)
 BUILD_OUT := $(ROOT_DIR)/build
 
-.PHONY: all sync build test verify tools clean
+UNAME_S   := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+  NCPU     := $(shell sysctl -n hw.ncpu)
+  SDK_FLAG := -isysroot $(shell xcrun --show-sdk-path)
+else
+  NCPU     := $(shell nproc)
+  SDK_FLAG :=
+endif
+
+.PHONY: all setup upgrade-vial deps-status sync build test verify tools clean
 
 all: test build verify tools
+
+setup:
+	chmod +x "$(ROOT_DIR)/tools/setup_deps.sh"
+	"$(ROOT_DIR)/tools/setup_deps.sh" setup
+
+upgrade-vial:
+	chmod +x "$(ROOT_DIR)/tools/setup_deps.sh"
+	"$(ROOT_DIR)/tools/setup_deps.sh" upgrade
+	$(MAKE) all
+
+deps-status:
+	"$(ROOT_DIR)/tools/setup_deps.sh" status
 
 sync:
 	rm -rf "$(KB_DST)"
@@ -18,7 +39,7 @@ sync:
 
 build: sync
 	mkdir -p "$(BUILD_OUT)"
-	cd "$(VIAL_QMK)" && PATH="$(ROOT_DIR)/.toolchain/bin:/opt/homebrew/bin:$$PATH" "$(QMK_BIN)" compile -kb meletrix/zoom65_v2_wireless -km vial -j$$(sysctl -n hw.ncpu)
+	cd "$(VIAL_QMK)" && PATH="$(ROOT_DIR)/.toolchain/bin:/opt/homebrew/bin:$$PATH" "$(QMK_BIN)" compile -kb meletrix/zoom65_v2_wireless -km vial -j$(NCPU)
 	cp "$(VIAL_QMK)/.build/meletrix_zoom65_v2_wireless_vial.elf" "$(BUILD_OUT)/"
 	cp "$(VIAL_QMK)/.build/meletrix_zoom65_v2_wireless_vial.bin" "$(BUILD_OUT)/"
 	cp "$(VIAL_QMK)/.build/meletrix_zoom65_v2_wireless_vial.hex" "$(BUILD_OUT)/"
@@ -28,8 +49,7 @@ build: sync
 
 test:
 	mkdir -p "$(ROOT_DIR)/tests/bin"
-	SDK=$$(xcrun --show-sdk-path); \
-	CFLAGS="-std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -isysroot $$SDK"; \
+	CFLAGS="-std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined $(SDK_FLAG)"; \
 	clang $$CFLAGS -I"$(KB_SRC)" \
 		"$(ROOT_DIR)/tests/test_bt_protocol.c" "$(KB_SRC)/bt_protocol.c" \
 		-o "$(ROOT_DIR)/tests/bin/test_bt_protocol" && \
@@ -65,12 +85,13 @@ test:
 	"$(ROOT_DIR)/tests/bin/test_zoom65_logic"
 
 tools:
-	SDK=$$(xcrun --show-sdk-path); \
-	clang -std=c11 -O2 -Wall -Wextra -Werror -isysroot "$$SDK" \
+ifeq ($(UNAME_S),Darwin)
+	clang -std=c11 -O2 -Wall -Wextra -Werror $(SDK_FLAG) \
 		"$(ROOT_DIR)/tools/zoom65_blackbox_hid.c" \
 		-framework IOKit -framework CoreFoundation \
-		-o "$(ROOT_DIR)/tools/zoom65_blackbox_hid" && \
-	chmod +x "$(ROOT_DIR)/tools/decode_blackbox.py"
+		-o "$(ROOT_DIR)/tools/zoom65_blackbox_hid"
+endif
+	chmod +x "$(ROOT_DIR)/tools/decode_blackbox.py" "$(ROOT_DIR)/tools/setup_deps.sh" "$(ROOT_DIR)/tools/flash_and_backup.sh"
 
 verify:
 	@MAP_ARG=""; \
