@@ -46,10 +46,12 @@ make all
    ./tools/flash_and_backup.sh restore zoom65v2_factory_256k.bin
    ```
 
-## 按键映射说明（100% 兼容原厂特殊键 + 个人 6 层键位）
+## 按键映射说明（默认 100% 原厂出厂键位）
 
-- **原厂特殊功能（原位 1:1 保留）**：`Fn+Q` / `Fn+M`（Mac 模式）、`Fn+W`（Win 模式）、`Fn+Z/X/C`（蓝牙 1/2/3，短按回连、长按 3 秒配对）、`Fn+Space`（切回有线 USB）、`Fn+Caps`（深度休眠）、`Fn+/`（全板测灯 Lamp Test）、以及 Vial 中可选的 `Mission Control` / `Launch Pad` / `Task View` / `File Explorer`（自动跟随 Mac/Win 模式切换）。
+- **原厂出厂默认键位（1:1 还原官方固件）**：
+  - 基础层与原厂完全一致（右列 `Del / PgUp / End`，旋钮 `音量 - / + / 静音`）。
+  - `Fn` 层保留全部原厂功能：`Fn+Q`（Win 模式）、`Fn+W`（Mac 模式）、`Fn+Z/X/C`（蓝牙 1/2/3，短按回连、长按 3 秒配对）、`Fn+Space`（切回有线 USB）、`Fn+Caps`（深度休眠）、`Fn+/`（全板测灯 Lamp Test）、`Fn+RShift+R`（进 USB DFU 刷机模式，对应原厂 `0x5C00` 复位组合键），以及 Vial 中可选的 `Mission Control` / `Launch Pad` / `Task View` / `File Explorer`。
 - **新增功能（仅放在原厂闲置空键位）**：
   - `Fn + B`：按住查看电池电量（数字行 `1..0` 10 格灯显）
   - `Fn + V`：断开当前蓝牙主机
-  - `Fn + R`：进入 AT32 ROM USB DFU 刷机模式（仅插线时生效，无线防误触）
+- **导入个人键位**：刷机后可在 Vial 客户端点击 `File -> Load saved layout...` 导入自己的 `.vil` 配置文件。

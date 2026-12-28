@@ -13,3 +13,4 @@ build/
 __pycache__/
 *.pyc
 tests/bin/
+profiles/*.vil
