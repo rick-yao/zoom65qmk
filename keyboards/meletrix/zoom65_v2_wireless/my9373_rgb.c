@@ -428,21 +428,22 @@ const rgb_matrix_driver_t rgb_matrix_driver = {
 };
 
 /* QMK RGB Matrix physical layout & switch-to-LED mapping (5x15 matrix, 71 LEDs).
- * Matches keyboard.json LAYOUT_all and stock LED table @0x08016463:
+ * Matches keyboard.json LAYOUT_all and stock LED table @0x08016350 / @0x08016424:
  *   - LED 1..10  = number row '1'..'0' (battery gauge)
  *   - LED 31     = Caps Lock (R2C0)
- *   - LED 46..48 = Z, X, C (BT1/BT2/BT3 pairing indicators)
+ *   - LED 46     = ISO Left-Shift extra key (R3C1, unpopulated on ANSI)
+ *   - LED 47..49 = Z, X, C (BT1/BT2/BT3 pairing & active-channel indicators)
  *   - Switch [2, 12] = rotary encoder click (NO_LED) */
 led_config_t g_led_config = {
     {
         /* Row 0: Esc, 1..0, -, =, Bksp-L, Bksp-R */
         {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14},
-        /* Row 1: Tab, Q..], \, Del (LED 29 is extra ISO Enter top slot) */
-        {15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 30},
+        /* Row 1: Tab, Q..], \, Del (LED 30 = {1,15} extra ISO/encoder slot) */
+        {15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29},
         /* Row 2: Caps, A..', [2,12]=Knob(NO_LED), Enter, PgUp */
         {31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, NO_LED, 43, 44},
-        /* Row 3: LShift, [3,1]=ISO(NO_LED), Z../, RShift(56), Up(58), PgDn(59) (LED 57 = split RShift) */
-        {45, NO_LED, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 58, 59},
+        /* Row 3: LShift(45), ISO(46), Z(47), X(48), C(49)../(56), RShift(57), Up(58), PgDn(59) */
+        {45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59},
         /* Row 4: LCtrl, LWin, LAlt, Space-L, --, --, Space-M, Space-R, --, --, RAlt, Fn, Left, Down, Right */
         {60, 61, 62, 63, NO_LED, NO_LED, 64, 65, NO_LED, NO_LED, 66, 67, 68, 69, 70},
     },

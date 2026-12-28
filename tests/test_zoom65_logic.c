@@ -288,10 +288,10 @@ static void test_battery_check_indicator_colors(void) {
     rgb_matrix_indicators_kb();
     assert(g_mock.rgb_leds[1][0] == 0 && g_mock.rgb_leds[1][1] == 128 && g_mock.rgb_leds[1][2] == 255);
     assert(g_mock.rgb_leds[64][0] == 255 && g_mock.rgb_leds[64][1] == 255 && g_mock.rgb_leds[64][2] == 255);
-    assert(g_mock.rgb_leds[46][0] == 0 && g_mock.rgb_leds[46][1] == 0 && g_mock.rgb_leds[46][2] == 0);
+    assert(g_mock.rgb_leds[47][0] == 0 && g_mock.rgb_leds[47][1] == 0 && g_mock.rgb_leds[47][2] == 0);
     assert(!send_key(KC_BAT_CHECK, false));
 
-    /* Switch to BT1 while connected -> 1.5s auto host indicator lights Z (46) Green, clears Space (64) */
+    /* Switch to BT1 while connected -> 1.5s auto host indicator lights Z (47) Green, clears Space (64) & ISO (46) */
     finish_bt_init(true);
     g_mock.rgb_enabled = false;
     housekeeping_task_kb();
@@ -301,7 +301,8 @@ static void test_battery_check_indicator_colors(void) {
     housekeeping_task_kb();
     assert(rgb_matrix_is_enabled());
     rgb_matrix_indicators_kb();
-    assert(g_mock.rgb_leds[46][0] == 0 && g_mock.rgb_leds[46][1] == 255 && g_mock.rgb_leds[46][2] == 0);
+    assert(g_mock.rgb_leds[46][0] == 0 && g_mock.rgb_leds[46][1] == 0 && g_mock.rgb_leds[46][2] == 0);
+    assert(g_mock.rgb_leds[47][0] == 0 && g_mock.rgb_leds[47][1] == 255 && g_mock.rgb_leds[47][2] == 0);
     assert(g_mock.rgb_leds[64][0] == 0 && g_mock.rgb_leds[64][1] == 0 && g_mock.rgb_leds[64][2] == 0);
     /* After 1500 ms -> temporary indicator expires and RGB returns OFF */
     mock_advance_ms(1500);
@@ -309,12 +310,12 @@ static void test_battery_check_indicator_colors(void) {
     assert(!rgb_matrix_is_enabled());
 }
 
-/* 8. BT pairing blink (Z/X/C ON + explicit 0,0,0 OFF) + RM_TOGG relinquishing temp override */
+/* 8. BT pairing blink (Z/X/C = LED 47/48/49 ON + explicit 0,0,0 OFF) + RM_TOGG relinquishing temp override */
 static void test_bt_pairing_blink_and_rm_togg(void) {
     boot_full_system(true, USB_ACTIVE, 869, false);
     finish_bt_init(false);
 
-    /* Turn RGB OFF, then start pairing on BT 1 (LED 46 = Green) */
+    /* Turn RGB OFF, then start pairing on BT 1 (LED 47 = Z = Green) */
     g_mock.rgb_enabled = false;
     housekeeping_task_kb();
     bt_uart_start_pairing(1);
@@ -324,12 +325,12 @@ static void test_bt_pairing_blink_and_rm_togg(void) {
     /* Force blink ON phase: (now_ms / 250) odd */
     g_mock.now_ms = 250;
     rgb_matrix_indicators_kb();
-    assert(g_mock.rgb_leds[46][0] == 0 && g_mock.rgb_leds[46][1] == 255 && g_mock.rgb_leds[46][2] == 0);
+    assert(g_mock.rgb_leds[47][0] == 0 && g_mock.rgb_leds[47][1] == 255 && g_mock.rgb_leds[47][2] == 0);
 
-    /* Force blink OFF phase: (now_ms / 250) even -> must explicitly clear LED 46 to (0,0,0) */
+    /* Force blink OFF phase: (now_ms / 250) even -> must explicitly clear LED 47 to (0,0,0) */
     g_mock.now_ms = 500;
     rgb_matrix_indicators_kb();
-    assert(g_mock.rgb_leds[46][0] == 0 && g_mock.rgb_leds[46][1] == 0 && g_mock.rgb_leds[46][2] == 0);
+    assert(g_mock.rgb_leds[47][0] == 0 && g_mock.rgb_leds[47][1] == 0 && g_mock.rgb_leds[47][2] == 0);
 
     /* User presses RM_TOGG during temp override -> returns true for QMK & relinquishes temp flag */
     assert(send_key(RM_TOGG, true));

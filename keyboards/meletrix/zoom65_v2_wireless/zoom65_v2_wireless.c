@@ -17,6 +17,12 @@
 #define BAT_LOW_CUTOFF_MV   3500U
 #define BAT_LOW_RECOVER_MV  3600U
 #define USB_REMOTE_WAKE_BIT 2U
+/* Physical MY9373 LED indices verified against stock table @0x080163e8 / @0x08016454:
+ * LED 46 is the ISO Left-Shift extra key (unpopulated on ANSI); Z/X/C are LED 47/48/49. */
+#define ZOOM65_LED_CAPS     31U
+#define ZOOM65_LED_BT1      47U
+#define ZOOM65_LED_BT2      48U
+#define ZOOM65_LED_BT3      49U
 
 static uint8_t  bt_hold_channel       = 0;
 static uint16_t bt_hold_timer         = 0;
@@ -412,7 +418,7 @@ bool rgb_matrix_indicators_kb(void) {
 
     /* Caps Lock indicator on Caps Lock key (LED index 31 -> Row 2, Col 0) */
     if (host_keyboard_led_state().caps_lock) {
-        rgb_matrix_set_color(31, 255, 255, 255);
+        rgb_matrix_set_color(ZOOM65_LED_CAPS, 255, 255, 255);
     }
 
     /* Battery percentage indicator on number keys 1..0 (LED indices 1..10) when holding KC_BAT_CHECK */
@@ -444,19 +450,19 @@ bool rgb_matrix_indicators_kb(void) {
             rgb_matrix_set_color(63, 255, 255, 255); /* Space-L */
             rgb_matrix_set_color(64, 255, 255, 255); /* Space-M */
             rgb_matrix_set_color(65, 255, 255, 255); /* Space-R */
-            rgb_matrix_set_color(46, 0, 0, 0);
-            rgb_matrix_set_color(47, 0, 0, 0);
-            rgb_matrix_set_color(48, 0, 0, 0);
+            rgb_matrix_set_color(ZOOM65_LED_BT1, 0, 0, 0);
+            rgb_matrix_set_color(ZOOM65_LED_BT2, 0, 0, 0);
+            rgb_matrix_set_color(ZOOM65_LED_BT3, 0, 0, 0);
         } else {
             rgb_matrix_set_color(63, 0, 0, 0);
             rgb_matrix_set_color(64, 0, 0, 0);
             rgb_matrix_set_color(65, 0, 0, 0);
             uint8_t ch = bt_uart_get_channel();
             if (ch >= 1U && ch <= 3U) {
-                uint8_t led_idx   = (uint8_t)(46U + (ch - 1U));
+                uint8_t led_idx   = (uint8_t)(ZOOM65_LED_BT1 + (ch - 1U));
                 bool    connected = (bt_uart_get_state() == BT_STATE_CONNECTED);
                 bool    lit       = connected || (((timer_read() / 250U) & 1U) != 0U);
-                for (uint8_t idx = 46U; idx <= 48U; idx++) {
+                for (uint8_t idx = ZOOM65_LED_BT1; idx <= ZOOM65_LED_BT3; idx++) {
                     if (idx == led_idx && lit) {
                         if (ch == 1U) {
                             rgb_matrix_set_color(idx, 0, 255, 0);   /* Green (BT1 / Z) */
@@ -473,18 +479,18 @@ bool rgb_matrix_indicators_kb(void) {
         }
     }
 
-    /* Bluetooth pairing blink on Z / X / C (LED indices 46, 47, 48 -> Row 3, Col 2/3/4) */
+    /* Bluetooth pairing blink on Z / X / C (LED indices 47, 48, 49 -> Row 3, Col 3/4/5) */
     if (bt_uart_get_state() == BT_STATE_PAIRING) {
         uint8_t ch = bt_uart_get_channel();
         if (ch >= 1 && ch <= 3) {
-            uint8_t led_idx = (uint8_t)(46 + (ch - 1));
+            uint8_t led_idx = (uint8_t)(ZOOM65_LED_BT1 + (ch - 1));
             if ((timer_read() / 250) & 1) {
                 if (ch == 1) {
-                    rgb_matrix_set_color(led_idx, 0, 255, 0);   // Green (BT1)
+                    rgb_matrix_set_color(led_idx, 0, 255, 0);   // Green (BT1 / Z)
                 } else if (ch == 2) {
-                    rgb_matrix_set_color(led_idx, 0, 0, 255);   // Blue (BT2)
+                    rgb_matrix_set_color(led_idx, 0, 0, 255);   // Blue (BT2 / X)
                 } else {
-                    rgb_matrix_set_color(led_idx, 255, 200, 0); // Yellow (BT3)
+                    rgb_matrix_set_color(led_idx, 255, 200, 0); // Yellow (BT3 / C)
                 }
             } else {
                 /* Explicitly clear LED on off-phase so blink is crisp over active RGB effects */

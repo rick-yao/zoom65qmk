@@ -339,9 +339,10 @@ static void test_set_color_edge_cases_and_led_config(void) {
     assert(g_led_config.matrix_co[0][10] == 10U); /* '0' */
     assert(g_led_config.matrix_co[2][0] == 31U);  /* Caps Lock */
     assert(g_led_config.matrix_co[2][12] == NO_LED); /* Encoder press */
-    assert(g_led_config.matrix_co[3][2] == 46U);  /* Z (BT1) */
-    assert(g_led_config.matrix_co[3][3] == 47U);  /* X (BT2) */
-    assert(g_led_config.matrix_co[3][4] == 48U);  /* C (BT3) */
+    assert(g_led_config.matrix_co[3][1] == 46U);  /* ISO Left-Shift extra key */
+    assert(g_led_config.matrix_co[3][2] == 47U);  /* Z (BT1) */
+    assert(g_led_config.matrix_co[3][3] == 48U);  /* X (BT2) */
+    assert(g_led_config.matrix_co[3][4] == 49U);  /* C (BT3) */
 }
 
 int main(void) {
