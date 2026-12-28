@@ -224,6 +224,15 @@ def main() -> int:
                 write_pkts.append(pkt.ljust(32, b"\x00"))
                 enc_expected.append((l_idx, e_idx, d_idx, code))
 
+    # 2b. Write supported QMK Settings (e.g. QSID 21 = Magic/OS swap flags) via 0xFE 0x0B
+    settings = profile.get("settings", {})
+    settings_expected: List[tuple[int, int]] = []
+    if isinstance(settings, dict) and "21" in settings:
+        val = int(settings["21"]) & 0xFFFFFFFF
+        pkt = bytes([0xFE, 0x0B, 21, 0]) + val.to_bytes(4, "little")
+        write_pkts.append(pkt.ljust(32, b"\x00"))
+        settings_expected.append((21, val))
+
     raw_batch(hid_bin, write_pkts)
 
     # 3. Read back full keymap buffer via id_dynamic_keymap_get_buffer (0x12) and verify 100% match
@@ -262,9 +271,20 @@ def main() -> int:
                 print(f"ERROR: Encoder L{l} E{e} CW mismatch: wrote 0x{pairs[(l, e)][1]:04X}, read 0x{got_cw:04X}", file=sys.stderr)
                 return 1
 
+    # 5. Read back QMK Settings via vial_qmk_settings_get (0xFE 0x0A qsid_lo qsid_hi -> [err, val0..val3])
+    if settings_expected:
+        qs_pkts = [bytes([0xFE, 0x0A, qsid & 0xFF, (qsid >> 8) & 0xFF]).ljust(32, b"\x00") for (qsid, _) in settings_expected]
+        qs_reps = raw_batch(hid_bin, qs_pkts)
+        for (qsid, want), rep in zip(settings_expected, qs_reps):
+            got = int.from_bytes(rep[1:5], "little")
+            if rep[0] != 0 or got != want:
+                print(f"ERROR: QMK Setting QSID {qsid} mismatch: status={rep[0]} wrote=0x{want:X} read=0x{got:X}", file=sys.stderr)
+                return 1
+
+    settings_note = f" + {len(settings_expected)} QMK setting(s)" if settings_expected else ""
     print(
         f"OK: Loaded and verified {vil_path.name} "
-        f"({LAYERS} layers / {len(buf)} bytes + {len(enc_expected)} encoder mappings)."
+        f"({LAYERS} layers / {len(buf)} bytes + {len(enc_expected)} encoder mappings{settings_note})."
     )
     return 0
 

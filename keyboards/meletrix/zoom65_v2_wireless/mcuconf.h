@@ -20,15 +20,8 @@
 #undef AT32_SERIAL_USE_USART2
 #define AT32_SERIAL_USE_USART2 TRUE
 
-// MY9373 RGB GCLK PWM on TMR1_CH1 (PA8, 2 MHz)
-#undef AT32_PWM_USE_TMR1
-#define AT32_PWM_USE_TMR1 TRUE
-
-// MY9373 5-row multiplexing periodic timer on TMR3 (ChibiOS ST uses TMR2)
-#undef AT32_GPT_USE_TMR3
-#define AT32_GPT_USE_TMR3 TRUE
-#undef AT32_IRQ_TMR3_PRIORITY
-#define AT32_IRQ_TMR3_PRIORITY 6
+// MY9373 RGB GCLK + exact 128-GCLK hardware one-pulse row scan runs bare-metal on TMR1 (IRQ 25)
+// without ChibiOS PWM/GPT wrappers so zero GCLK edge drift can ever occur between rows.
 
 // Battery voltage sampling on ADC1 Channel 13 (PC3)
 #undef AT32_ADC_USE_ADC1

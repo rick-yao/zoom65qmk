@@ -34,8 +34,8 @@ typedef struct {
 
 typedef struct {
     uint8_t row;
-    uint8_t g_idx;
     uint8_t r_idx;
+    uint8_t g_idx;
     uint8_t b_idx;
 } my9373_led_slot_t;
 
@@ -43,17 +43,17 @@ typedef struct {
 void my9373_fb_clear(my9373_framebuffer_t *fb);
 
 /* Write an RGB color to (row, col) using the exact non-linear 3x MY9373
- * channel layout verified from stock firmware (@0x0800bf74..0x0800c01c):
- *   Cols 0..4   -> Chip 0: base = col * 3          -> [base+0]=G, [base+1]=R, [base+2]=B
- *   Cols 5..9   -> Chip 1: base = 16 + (col-5)*3   -> [base+0]=G, [base+1]=R, [base+2]=B
- *   Cols 10..14 -> Chip 2: base = 32 + (col-10)*3  -> [base+0]=G, [base+1]=R, [base+2]=B
+ * channel layout verified on real Zoom65 V2 hardware (Lamp Test W->R->G->B):
+ *   Cols 0..4   -> Chip 0: base = col * 3          -> [base+0]=R, [base+1]=G, [base+2]=B
+ *   Cols 5..9   -> Chip 1: base = 16 + (col-5)*3   -> [base+0]=R, [base+1]=G, [base+2]=B
+ *   Cols 10..14 -> Chip 2: base = 32 + (col-10)*3  -> [base+0]=R, [base+1]=G, [base+2]=B
  *   Col 15      -> Split across 16th channel of all 3 chips:
- *                  [15]=G (+0x1E), [31]=R (+0x3E), [47]=B (+0x5E)
+ *                  [15]=R (+0x1E), [31]=G (+0x3E), [47]=B (+0x5E)
  * 8-bit color values are scaled by << 8; in battery_mode each 16-bit value is divided by 3. */
 void my9373_fb_set_rc(my9373_framebuffer_t *fb, uint8_t row, uint8_t col,
                       uint8_t r, uint8_t g, uint8_t b, bool battery_mode);
 
-/* O(1) branchless fast path using precomputed LED->(row, g, r, b) slot LUT & division-free scaling. */
+/* O(1) branchless fast path using precomputed LED->(row, r, g, b) slot LUT & division-free scaling. */
 void my9373_fb_set_led(my9373_framebuffer_t *fb, uint8_t led_index,
                        uint8_t r, uint8_t g, uint8_t b, bool battery_mode);
 

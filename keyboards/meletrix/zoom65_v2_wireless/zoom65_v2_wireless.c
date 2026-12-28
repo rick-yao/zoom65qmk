@@ -12,6 +12,7 @@
 #include "wait.h"
 
 #define BT_PAIR_HOLD_MS     3000U
+#define HOST_INDICATOR_MS   1500U
 #define BAT_LOW_CUTOFF_MV   3500U
 #define BAT_LOW_RECOVER_MV  3600U
 #define USB_REMOTE_WAKE_BIT 2U
@@ -20,6 +21,8 @@ static uint8_t  bt_hold_channel       = 0;
 static uint16_t bt_hold_timer         = 0;
 static bool     bt_pair_triggered     = false;
 static bool     bat_check_active      = false;
+static bool     host_indicator_active = false;
+static uint32_t host_indicator_timer  = 0;
 static bool     prev_usb_enumerated   = false;
 static bool     usb_was_enumerated    = false;
 static uint8_t  prev_usb_drv_state    = 0xFFU;
@@ -29,6 +32,11 @@ static bool     bt_sleep_rgb_off      = false;
 static uint8_t  lamp_test_stage       = 0; /* 0=off, 1=White, 2=Red, 3=Green, 4=Blue */
 static bool     indicator_temp_rgb_on = false;
 static uint16_t active_os_keycode     = KC_NO;
+
+static void zoom65_trigger_host_indicator(void) {
+    host_indicator_active = true;
+    host_indicator_timer  = timer_read32();
+}
 
 static bool zoom65_is_usb_pc_asleep(void) {
     /* Only treat USB_SUSPENDED as a sleeping host PC if USB actually enumerated since VBUS rose.
@@ -52,7 +60,9 @@ static void zoom65_set_os_mode(bool mac_mode) {
 }
 
 void eeconfig_init_kb(void) {
-    /* Default to Mac layout (swap LAlt/LGUI and RAlt/RGUI); Fn+Q switches to Win anytime */
+    /* Read defaults written by eeconfig_init_quantum() first so oneshot_enable / autocorrect_enable
+     * are preserved, then default fresh EEPROM to Mac layout (swap LAlt/LGUI and RAlt/RGUI). */
+    eeconfig_read_keymap(&keymap_config);
     keymap_config.swap_lalt_lgui = true;
     keymap_config.swap_ralt_rgui = true;
     eeconfig_update_keymap(&keymap_config);
@@ -74,10 +84,11 @@ void keyboard_post_init_kb(void) {
      * - Enumerated USB PC automatically uses USB (and Vial works out of the box)
      * - Unplugged OR plugged into a wall charger / power bank automatically uses Bluetooth */
     connection_set_host_noeeprom(CONNECTION_HOST_AUTO);
-    prev_usb_enumerated = usb_connected_state();
-    usb_was_enumerated  = prev_usb_enumerated;
-    prev_usb_drv_state  = (uint8_t)USB_DRIVER.state;
-    prev_rgb_power_req  = true;
+    prev_usb_enumerated   = usb_connected_state();
+    usb_was_enumerated    = prev_usb_enumerated;
+    prev_usb_drv_state    = (uint8_t)USB_DRIVER.state;
+    prev_rgb_power_req    = true;
+    host_indicator_active = false;
 
     blackbox_log(BB_EVT_BOOT,
                  (uint8_t)(((battery_is_usb_present() ? 1U : 0U) << 1) | (prev_usb_enumerated ? 1U : 0U)),
@@ -137,9 +148,14 @@ void housekeeping_task_kb(void) {
     }
 
 #ifdef RGB_MATRIX_ENABLE
-    /* Allow Lamp Test, Battery Check (Fn+B), and BT Pairing blink to light up cleanly
-     * even when the user has turned off normal RGB backlighting (RM_TOGG off). */
-    bool indicator_active = (lamp_test_stage != 0U) || bat_check_active || (bt_uart_get_state() == BT_STATE_PAIRING);
+    if (host_indicator_active && timer_elapsed32(host_indicator_timer) >= HOST_INDICATOR_MS) {
+        host_indicator_active = false;
+    }
+
+    /* Allow Lamp Test, Battery/Status Check (Fn+B), Host Switch flash, and BT Pairing blink
+     * to light up cleanly even when the user has turned off normal RGB backlighting (RM_TOGG off). */
+    bool indicator_active = (lamp_test_stage != 0U) || bat_check_active || host_indicator_active ||
+                            (bt_uart_get_state() == BT_STATE_PAIRING);
     bool usb_pc_asleep    = zoom65_is_usb_pc_asleep();
 
     if (indicator_active && !low_bat_rgb_cutoff && !bt_sleep_rgb_off && !usb_pc_asleep) {
@@ -287,6 +303,7 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
                     connection_set_host_noeeprom(CONNECTION_HOST_BLUETOOTH);
                     blackbox_log(BB_EVT_HOST_SWITCH, (uint8_t)CONNECTION_HOST_BLUETOOTH, (uint16_t)connection_get_host());
                     bt_uart_select_and_connect(ch);
+                    zoom65_trigger_host_indicator();
                 }
                 bt_hold_channel   = 0;
                 bt_pair_triggered = false;
@@ -301,6 +318,7 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
                 connection_host_t target = usb_connected_state() ? CONNECTION_HOST_USB : CONNECTION_HOST_AUTO;
                 connection_set_host_noeeprom(target);
                 blackbox_log(BB_EVT_HOST_SWITCH, (uint8_t)target, (uint16_t)connection_get_host());
+                zoom65_trigger_host_indicator();
             }
             return false;
         case KC_BT_DISCONN:
@@ -364,8 +382,9 @@ bool rgb_matrix_indicators_kb(void) {
         return false;
     }
 
-    /* If RGB backlight was temporarily turned on solely for an indicator, keep background black */
-    if (indicator_temp_rgb_on) {
+    /* Keep background black whenever RGB was temporarily woken for an indicator OR
+     * whenever holding Fn+B (battery + USB/BT status check) so ONLY status keys light up. */
+    if (indicator_temp_rgb_on || bat_check_active) {
         rgb_matrix_set_color_all(0, 0, 0);
     }
 
@@ -390,6 +409,44 @@ bool rgb_matrix_indicators_kb(void) {
                 }
             } else {
                 rgb_matrix_set_color(led_idx, 0, 0, 0);
+            }
+        }
+    }
+
+    /* Active output channel indicator (USB = Space White; BT1/2/3 = Z Green / X Blue / C Yellow)
+     * Shown while holding Fn+B (KC_BAT_CHECK) OR for 1.5 s after switching USB <-> BT. */
+    if (bat_check_active || host_indicator_active) {
+        connection_host_t active_host = connection_get_host();
+        bool              is_usb      = (active_host == CONNECTION_HOST_USB);
+        if (is_usb) {
+            rgb_matrix_set_color(63, 255, 255, 255); /* Space-L */
+            rgb_matrix_set_color(64, 255, 255, 255); /* Space-M */
+            rgb_matrix_set_color(65, 255, 255, 255); /* Space-R */
+            rgb_matrix_set_color(46, 0, 0, 0);
+            rgb_matrix_set_color(47, 0, 0, 0);
+            rgb_matrix_set_color(48, 0, 0, 0);
+        } else {
+            rgb_matrix_set_color(63, 0, 0, 0);
+            rgb_matrix_set_color(64, 0, 0, 0);
+            rgb_matrix_set_color(65, 0, 0, 0);
+            uint8_t ch = bt_uart_get_channel();
+            if (ch >= 1U && ch <= 3U) {
+                uint8_t led_idx   = (uint8_t)(46U + (ch - 1U));
+                bool    connected = (bt_uart_get_state() == BT_STATE_CONNECTED);
+                bool    lit       = connected || (((timer_read() / 250U) & 1U) != 0U);
+                for (uint8_t idx = 46U; idx <= 48U; idx++) {
+                    if (idx == led_idx && lit) {
+                        if (ch == 1U) {
+                            rgb_matrix_set_color(idx, 0, 255, 0);   /* Green (BT1 / Z) */
+                        } else if (ch == 2U) {
+                            rgb_matrix_set_color(idx, 0, 0, 255);   /* Blue (BT2 / X) */
+                        } else {
+                            rgb_matrix_set_color(idx, 255, 200, 0); /* Yellow (BT3 / C) */
+                        }
+                    } else {
+                        rgb_matrix_set_color(idx, 0, 0, 0);
+                    }
+                }
             }
         }
     }

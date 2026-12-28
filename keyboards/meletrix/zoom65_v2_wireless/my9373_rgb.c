@@ -14,14 +14,14 @@
 STATIC_ASSERT(RGB_MATRIX_LED_COUNT == MY9373_LED_COUNT,
               "RGB_MATRIX_LED_COUNT in config.h must match MY9373_LED_COUNT (71)");
 
-/* 2 MHz GCLK on PA8 (TMR1_CH1) from AT32_TMRCLK2 (144 MHz -> period = 72 ticks, 50% duty = 36) */
-#define MY9373_GCLK_FREQ_HZ   2000000U
-#define MY9373_GCLK_PERIOD    (AT32_TMRCLK2 / MY9373_GCLK_FREQ_HZ)
-#define MY9373_GCLK_DUTY_50   (MY9373_GCLK_PERIOD / 2U)
-
-/* GPTD3 periodic scan interval: 64 us at 1 MHz = 15.625 kHz (= 128 GCLKs/row -> 3.125 kHz per row) */
-#define MY9373_SCAN_TICK_HZ   1000000U
-#define MY9373_SCAN_PERIOD_US 64U
+/* 2 MHz GCLK on PA8 (TMR1_CH1) from AT32_TMRCLK2 (144 MHz -> period = 72 ticks, 50% duty = 36).
+ * Hardware repetition counter RPR = 127 + One-Pulse Mode (OCMEN) emits EXACTLY 128 GCLK pulses
+ * per row and stops cleanly at LOW (PWM Mode 2) in silicon — zero IRQ jitter, zero row drift! */
+#define MY9373_GCLK_FREQ_HZ       2000000U
+#define MY9373_GCLK_PERIOD        (AT32_TMRCLK2 / MY9373_GCLK_FREQ_HZ)
+#define MY9373_GCLK_DUTY_50       (MY9373_GCLK_PERIOD / 2U)
+#define MY9373_GCLKS_PER_ROW      128U
+#define MY9373_TMR1_IRQ_PRIORITY  6U
 
 static const ioline_t k_row_pins[MY9373_ROWS] = {
     ZOOM65_RGB_ROW0_PIN,
@@ -62,7 +62,7 @@ static inline void my9373_pa5_set_mode_thread(uint32_t mode4) {
     osalSysUnlock();
 }
 
-/* Shared with GPTD3 scan ISR:
+/* Shared with TMR1 OVF exact-128-GCLK scan ISR:
  * - While s_frame_pending == false, ISR only switches rows & blanks PA8 (never touches PA4/PA5/SPI1).
  * - Main thread only runs SPI1 in flush() when s_frame_pending == false, then sets s_frame_pending = true.
  * - Next ISR executes the 5-clock global latch on PA4/PA5, resets row to 0, and clears s_frame_pending. */
@@ -99,7 +99,7 @@ static inline void my9373_spi_wait_idle(void) {
 
 /* Global display switch command (@0x0800c77c):
  * Hold PA4 (LE) HIGH and manually clock 5 rising edges on PA5 (SCK), then restore PA5 to SPI1_SCK AF
- * and pull PA4 LOW. Called from GPTD3 ISR (in_isr=true) or synchronously during POR init (in_isr=false). */
+ * and pull PA4 LOW. Called from TMR1 OVF ISR (in_isr=true) or synchronously during POR init (in_isr=false). */
 static void my9373_global_latch(bool in_isr) {
     palSetLine(ZOOM65_RGB_LE_PIN);
     palClearLine(ZOOM65_RGB_SCK_PIN);
@@ -125,23 +125,25 @@ static void my9373_global_latch(bool in_isr) {
     palClearLine(ZOOM65_RGB_LE_PIN);
 }
 
-/* GPTD3 (TMR3) 15.625 kHz row multiplexing & blanking callback (@0x08003a24..0x08003a80).
- * Uses locked single-register bitfield writes for PA8/PA5 and always latches cleanly at the
- * Row 4 -> Row 0 boundary so every row receives an exact 20% duty cycle with zero shimmer. */
-static void my9373_scan_isr(GPTDriver *gptp) {
-    (void)gptp;
+/* TMR1 Overflow (IRQ 25) exact-128-GCLK row multiplexing & blanking ISR.
+ * Hardware OCMEN has already frozen PA8 cleanly at LOW after the exact 128th GCLK pulse.
+ * Uses locked single-register bitfield writes for PA8/PA5 and latches cleanly at the
+ * Row 4 -> Row 0 boundary so every MY9373 internal row stays 100% locked to its physical row PMOS. */
+void my9373_scan_isr(void) {
+    /* Clear TMR1 overflow flag */
+    AT32_TMR1->ISTS = ~AT32_TMR_ISTS_OVFIF;
 
-    /* 1. Turn off ONLY the currently active high-side row PMOS switch (dead-time start;
-     * 1 GPIO write instead of 5 in the 15.625 kHz hot ISR — all other rows are already LOW). */
+    /* 1. Turn off ONLY the currently active high-side row PMOS switch (dead-time start) */
     palClearLine(k_row_pins[s_active_row]);
 
-    /* 2. Brief GCLK blanking pulse on PA8 matching stock firmware @0x08003a5a */
+    /* 2. Stock blanking / row-advance pulse on PA8 (@0x08003d1a..0x08003d3e) */
     palClearLine(ZOOM65_RGB_GCLK_PIN);
     my9373_pa8_set_mode_isr(AT32_GPIO_MODE_OUT_PP_50M);
     my9373_short_delay(3U);
     palSetLine(ZOOM65_RGB_GCLK_PIN);
     my9373_short_delay(3U);
     palClearLine(ZOOM65_RGB_GCLK_PIN);
+    my9373_short_delay(12U); /* ~1 us dead-time before switching high-side row PMOS */
 
     /* 3. Advance row; latch a newly shifted SPI frame only at the Row 4 -> Row 0 frame boundary */
     uint8_t next_row = (uint8_t)(s_active_row + 1U);
@@ -154,32 +156,41 @@ static void my9373_scan_isr(GPTDriver *gptp) {
     }
     s_active_row = next_row;
 
-    /* 4. Enable active row PMOS and resume TMR1_CH1 2 MHz GCLK on PA8 */
+    /* 4. Enable active row PMOS, restore PA8 to TMR1_CH1 AF, and fire next exact 128-GCLK burst */
     palSetLine(k_row_pins[s_active_row]);
     my9373_pa8_set_mode_isr(AT32_GPIO_MODE_AF_PP_50M);
+    AT32_TMR1->CTRL1 |= AT32_TMR_CTRL1_TMREN;
 }
 
-static const PWMConfig k_my9373_pwm_cfg = {
-    .frequency = AT32_TMRCLK2,
-    .period    = MY9373_GCLK_PERIOD,
-    .callback  = NULL,
-    .channels  = {
-        {PWM_OUTPUT_ACTIVE_HIGH, NULL}, /* TMR1_CH1 -> PA8 (2 MHz 50% GCLK) */
-        {PWM_OUTPUT_DISABLED, NULL},
-        {PWM_OUTPUT_DISABLED, NULL},
-        {PWM_OUTPUT_DISABLED, NULL},
-    },
-    .ctrl2 = 0U,
-    .brk   = 0U,
-    .iden  = 0U,
-};
+OSAL_IRQ_HANDLER(AT32_TMR1_OVF_TMR10_HANDLER) {
+    OSAL_IRQ_PROLOGUE();
+    my9373_scan_isr();
+    OSAL_IRQ_EPILOGUE();
+}
 
-static const GPTConfig k_my9373_gpt_cfg = {
-    .frequency = MY9373_SCAN_TICK_HZ,
-    .callback  = my9373_scan_isr,
-    .ctrl2     = 0U,
-    .iden      = 0U,
-};
+static void my9373_tmr1_init_burst(void) {
+    /* Enable and reset TMR1 on APB2 (144 MHz TMRCLK2) */
+    CRM->APB2EN |= CRM_APB2EN_TMR1EN;
+    CRM->APB2RST |= CRM_APB2RST_TMR1RST;
+    CRM->APB2RST &= ~CRM_APB2RST_TMR1RST;
+
+    /* Configure exact 128-cycle 2 MHz GCLK one-pulse burst in PWM Mode 2 (OC1M=7):
+     * CVAL < 36 -> PA8 LOW, CVAL >= 36 -> PA8 HIGH; on 128th wrap CVAL=0 -> PA8 stops LOW! */
+    AT32_TMR1->CTRL1  = 0U;
+    AT32_TMR1->DIV    = 0U;
+    AT32_TMR1->PR     = (uint32_t)(MY9373_GCLK_PERIOD - 1U);
+    AT32_TMR1->CDT[0] = (uint32_t)MY9373_GCLK_DUTY_50;
+    AT32_TMR1->RPR    = (uint32_t)(MY9373_GCLKS_PER_ROW - 1U);
+    AT32_TMR1->CM1    = AT32_TMR_CM1_C1OCTRL(7U) | AT32_TMR_CM1_C1OBEN;
+    AT32_TMR1->CCTRL  = AT32_TMR_CCTRL_C1EN;
+    AT32_TMR1->BRK    = AT32_TMR_BRK_OEN;
+    AT32_TMR1->SWEVT  = AT32_TMR_SWEVT_OVFSWTR; /* preload PR, CDT[0], and RPR=127 */
+    AT32_TMR1->ISTS   = 0U;
+    AT32_TMR1->IDEN   = AT32_TMR_IDEN_OVFIEN;
+    AT32_TMR1->CTRL1  = AT32_TMR_CTRL1_PRBEN | AT32_TMR_CTRL1_OCMEN;
+
+    nvicEnableVector(AT32_TMR1_OVF_TMR10_NUMBER, MY9373_TMR1_IRQ_PRIORITY);
+}
 
 static void my9373_spi1_init(void) {
     /* Enable and reset SPI1 on APB2 (72 MHz) */
@@ -269,21 +280,21 @@ static void my9373_power_on_sequence(void) {
     /* Allow MY9373 internal power-on reset to settle before SPI configuration */
     wait_ms(2);
 
-    /* Initialize SPI1 and start 2 MHz 50% GCLK on PWMD1 (TMR1_CH1 -> PA8) */
+    /* Initialize SPI1 and configure TMR1 exact-128-GCLK one-pulse hardware engine */
     my9373_spi1_init();
-    pwmStart(&PWMD1, &k_my9373_pwm_cfg);
-    pwmEnableChannel(&PWMD1, 0U, MY9373_GCLK_DUTY_50);
+    my9373_tmr1_init_burst();
 
-    /* Synchronously clock {0x003A, 0x923F} x 3 + all-zero grayscale frame + 5-clock global latch
-     * BEFORE starting GPTD3 row scanning (0 bytes stack allocation — eliminates 480 B zero_fb!). */
+    /* Synchronously clock pre-config latch (@0x0800b4de) + {0x003A, 0x923F} x 3 +
+     * all-zero grayscale frame + 5-clock global display switch latch (locks MY9373 to Row 0). */
+    my9373_global_latch(false);
     my9373_shift_frame_spi(NULL);
     my9373_global_latch(false);
 
-    /* Start 15.625 kHz 5-row dynamic scan timer on GPTD3 (TMR3) */
+    /* Phase-lock Row 0 PMOS with MY9373 Row 0 and launch the first exact 128-GCLK burst */
     s_active_row    = 0U;
     s_frame_pending = false;
-    gptStart(&GPTD3, &k_my9373_gpt_cfg);
-    gptStartContinuous(&GPTD3, MY9373_SCAN_PERIOD_US);
+    palSetLine(k_row_pins[0U]);
+    AT32_TMR1->CTRL1 |= AT32_TMR_CTRL1_TMREN;
 
     s_powered  = true;
     s_fb_dirty = true;
@@ -303,11 +314,12 @@ void my9373_set_power(bool on) {
     if (on) {
         my9373_power_on_sequence();
     } else {
-        /* Stop row-scan ISR first so it can no longer re-enable any row PMOS or touch GPIOA */
-        gptStopTimer(&GPTD3);
-        gptStop(&GPTD3);
-        pwmDisableChannel(&PWMD1, 0U);
-        pwmStop(&PWMD1);
+        /* Stop TMR1 burst engine & disable IRQ first so ISR can never re-enable any row PMOS */
+        nvicDisableVector(AT32_TMR1_OVF_TMR10_NUMBER);
+        AT32_TMR1->IDEN  = 0U;
+        AT32_TMR1->CTRL1 = 0U;
+        AT32_TMR1->BRK   = 0U;
+        AT32_TMR1->ISTS  = 0U;
         SPI1->CTRL1 &= ~SPI_CTRL1_SPIEN;
 
         osalSysLock();
@@ -378,7 +390,7 @@ static void my9373_flush(void) {
         return;
     }
 
-    /* Wait until any previous frame's 5-clock global latch completes in GPTD3 ISR
+    /* Wait until any previous frame's 5-clock global latch completes in TMR1 OVF ISR
      * so main thread and ISR never contend on PA4/PA5/SPI1. Non-blocking retry on next tick. */
     if (s_frame_pending) {
         return;
@@ -386,7 +398,7 @@ static void my9373_flush(void) {
 
     my9373_shift_frame_spi(&s_fb);
 
-    /* Hand off to GPTD3 ISR for the 5-clock global display switch latch at Row 4 -> Row 0 */
+    /* Hand off to TMR1 OVF ISR for the 5-clock global display switch latch at Row 4 -> Row 0 */
     s_fb_dirty = false;
     osalSysLock();
     s_frame_pending = true;

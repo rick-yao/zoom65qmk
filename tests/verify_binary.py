@@ -5,7 +5,7 @@ Post-build binary & hardware safety verifier for Meletrix Zoom65 V2 Wireless RGB
 
 Verifies:
   1. Binary size & Flash safety (strictly <= 108 KB = 0x1B000 to protect Blackbox/EEPROM/0x0801E400 UID block)
-  2. ARM Cortex-M4 vector table validity (MSP, Reset_Handler, TMR3/USART2/OTGFS1 IRQs)
+  2. ARM Cortex-M4 vector table validity (MSP, Reset_Handler, TMR1_OVF/USART2/OTGFS1 IRQs)
   3. ELF/Map memory section bounds (no overlap with 0x0801B000..0x0801FFFF, SRAM <= 32 KB)
   4. Compiled machine code clock & DFU verification in at32_clock_init / __early_init (PLLMULT=9, 16MHz->144MHz, ROM DFU 0x1FFFAC00)
   5. Required firmware, peripheral, and Vial symbols present in ELF (LTO-aware)
@@ -128,7 +128,7 @@ def check_vector_table(bin_path: Path, syms: Dict[str, Tuple[int, str]]) -> Tupl
     # AT32F415 vector offsets: (16 + IRQ) * 4; HardFault is exception #3 @ 0x0C
     required_irqs = [
         ("HardFault (Exc 3)", 0x0C),
-        ("TMR3 (IRQ 29)", 0xB4),
+        ("TMR1_OVF (IRQ 25)", 0xA4),
         ("USART2 (IRQ 38)", 0xD8),
         ("OTGFS1 (IRQ 67)", 0x14C),
     ]
@@ -313,9 +313,7 @@ def check_required_symbols(
         ("BT UART driver (SD2)", ["SD2"]),
         ("BT task/HID TX", ["bluetooth_send_keyboard", "bluetooth_task", "bt_uart_write"]),
         ("BT PC2 wake/reset", ["bt_uart_pulse_wake", "bt_uart_select_and_connect"]),
-        ("MY9373 GCLK PWM (PWMD1)", ["PWMD1"]),
-        ("MY9373 Row Scan Timer (GPTD3)", ["GPTD3"]),
-        ("MY9373 Scan ISR", ["my9373_scan_isr"]),
+        ("MY9373 TMR1 128-GCLK ISR", ["VectorA4", "my9373_scan_isr"]),
         ("MY9373 RGB Driver", ["my9373_init", "my9373_flush", "my9373_fb_set_rc", "rgb_matrix_driver"]),
         ("Battery ADC (ADCD1)", ["ADCD1", "battery_sample_now", "battery_adc_to_mv"]),
         ("Internal Flash EEPROM (EFLD1)", ["EFLD1", "backing_store_init"]),

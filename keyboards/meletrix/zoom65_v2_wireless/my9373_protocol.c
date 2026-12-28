@@ -57,7 +57,7 @@ static inline uint16_t my9373_scale_ch(uint8_t v, bool battery_mode) {
                               : 47U),                                            \
     }
 
-/* Precomputed O(1) LED -> framebuffer (row, g_word, r_word, b_word) LUT in Flash (.rodata) */
+/* Precomputed O(1) LED -> framebuffer (row, r_word, g_word, b_word) LUT in Flash (.rodata) */
 static const my9373_led_slot_t k_my9373_led_slots[MY9373_LED_COUNT] = {
     /* Row 0 (indices 0..14) */
     MY9373_SLOT(0, 0),  MY9373_SLOT(0, 1),  MY9373_SLOT(0, 2),  MY9373_SLOT(0, 3),
@@ -106,24 +106,24 @@ void my9373_fb_set_rc(my9373_framebuffer_t *fb, uint8_t row, uint8_t col,
 
     if (col < 5U) {
         uint8_t base = (uint8_t)(col * 3U);
-        line[base + 0U] = g16;
-        line[base + 1U] = r16;
+        line[base + 0U] = r16;
+        line[base + 1U] = g16;
         line[base + 2U] = b16;
     } else if (col < 10U) {
         uint8_t base = (uint8_t)(16U + (col - 5U) * 3U);
-        line[base + 0U] = g16;
-        line[base + 1U] = r16;
+        line[base + 0U] = r16;
+        line[base + 1U] = g16;
         line[base + 2U] = b16;
     } else if (col < 15U) {
         uint8_t base = (uint8_t)(32U + (col - 10U) * 3U);
-        line[base + 0U] = g16;
-        line[base + 1U] = r16;
+        line[base + 0U] = r16;
+        line[base + 1U] = g16;
         line[base + 2U] = b16;
     } else {
         /* Col 15 is split across the 16th channel of all three MY9373 chips:
-         * Chip 0 ch15 (+0x1E) = G, Chip 1 ch15 (+0x3E) = R, Chip 2 ch15 (+0x5E) = B. */
-        line[15U] = g16;
-        line[31U] = r16;
+         * Chip 0 ch15 (+0x1E) = R, Chip 1 ch15 (+0x3E) = G, Chip 2 ch15 (+0x5E) = B. */
+        line[15U] = r16;
+        line[31U] = g16;
         line[47U] = b16;
     }
 }
@@ -135,8 +135,8 @@ void my9373_fb_set_led(my9373_framebuffer_t *fb, uint8_t led_index,
     }
     const my9373_led_slot_t slot = k_my9373_led_slots[led_index];
     uint16_t               *line = fb->words[slot.row];
-    line[slot.g_idx]             = my9373_scale_ch(g, battery_mode);
     line[slot.r_idx]             = my9373_scale_ch(r, battery_mode);
+    line[slot.g_idx]             = my9373_scale_ch(g, battery_mode);
     line[slot.b_idx]             = my9373_scale_ch(b, battery_mode);
 }
 

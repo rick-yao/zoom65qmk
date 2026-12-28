@@ -282,12 +282,31 @@ static void test_battery_check_indicator_colors(void) {
     assert(g_mock.rgb_leds[3][0] == 0 && g_mock.rgb_leds[3][1] == 0 && g_mock.rgb_leds[3][2] == 0);
     assert(!send_key(KC_BAT_CHECK, false));
 
-    /* Charging (CHRG# LOW -> Blue 0,128,255) */
+    /* Charging + USB active (CHRG# LOW -> Blue 0,128,255; Space 63..65 = White USB indicator) */
     boot_full_system(true, USB_ACTIVE, 800, true);
     assert(!send_key(KC_BAT_CHECK, true));
     rgb_matrix_indicators_kb();
     assert(g_mock.rgb_leds[1][0] == 0 && g_mock.rgb_leds[1][1] == 128 && g_mock.rgb_leds[1][2] == 255);
+    assert(g_mock.rgb_leds[64][0] == 255 && g_mock.rgb_leds[64][1] == 255 && g_mock.rgb_leds[64][2] == 255);
+    assert(g_mock.rgb_leds[46][0] == 0 && g_mock.rgb_leds[46][1] == 0 && g_mock.rgb_leds[46][2] == 0);
     assert(!send_key(KC_BAT_CHECK, false));
+
+    /* Switch to BT1 while connected -> 1.5s auto host indicator lights Z (46) Green, clears Space (64) */
+    finish_bt_init(true);
+    g_mock.rgb_enabled = false;
+    housekeeping_task_kb();
+    assert(!send_key(KC_BT_HOST1, true));
+    mock_advance_ms(50);
+    assert(!send_key(KC_BT_HOST1, false));
+    housekeeping_task_kb();
+    assert(rgb_matrix_is_enabled());
+    rgb_matrix_indicators_kb();
+    assert(g_mock.rgb_leds[46][0] == 0 && g_mock.rgb_leds[46][1] == 255 && g_mock.rgb_leds[46][2] == 0);
+    assert(g_mock.rgb_leds[64][0] == 0 && g_mock.rgb_leds[64][1] == 0 && g_mock.rgb_leds[64][2] == 0);
+    /* After 1500 ms -> temporary indicator expires and RGB returns OFF */
+    mock_advance_ms(1500);
+    housekeeping_task_kb();
+    assert(!rgb_matrix_is_enabled());
 }
 
 /* 8. BT pairing blink (Z/X/C ON + explicit 0,0,0 OFF) + RM_TOGG relinquishing temp override */
@@ -445,6 +464,20 @@ static void test_caps_lock_indicator(void) {
     assert(g_mock.rgb_leds[31][0] == 255 && g_mock.rgb_leds[31][1] == 255 && g_mock.rgb_leds[31][2] == 255);
 }
 
+/* 14. Fresh EEPROM init defaults to Mac mode while preserving existing QMK flags */
+extern void eeconfig_init_kb(void);
+static void test_eeconfig_init_mac_default_preserves_flags(void) {
+    boot_full_system(true, USB_ACTIVE, 869, false);
+    keymap_config_t quantum_defaults = {.raw = 0x1400U}; /* e.g., oneshot_enable + autocorrect_enable */
+    eeconfig_update_keymap(&quantum_defaults);
+    keymap_config.raw = 0U; /* Simulate un-read global RAM before quantum_init reads EEPROM */
+
+    eeconfig_init_kb();
+    assert(keymap_config.swap_lalt_lgui == true);
+    assert(keymap_config.swap_ralt_rgui == true);
+    assert((keymap_config.raw & 0x1400U) == 0x1400U);
+}
+
 int main(void) {
     test_boot_modes_usb_charger_battery();
     test_usb_hot_unplug_auto_fallback();
@@ -459,6 +492,7 @@ int main(void) {
     test_low_battery_cutoff_hysteresis();
     test_usb_pc_sleep_and_remote_wakeup();
     test_caps_lock_indicator();
-    printf("test_zoom65_logic: ALL 13 INTEGRATION TESTS PASSED\n");
+    test_eeconfig_init_mac_default_preserves_flags();
+    printf("test_zoom65_logic: ALL 14 INTEGRATION TESTS PASSED\n");
     return 0;
 }

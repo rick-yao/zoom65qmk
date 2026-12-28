@@ -66,8 +66,27 @@ enum {
 #define USART_CTRL2_STOPBN1_BITS 0U
 #define ADC_SAMPLE_239P5        7U
 
-#define CRM_APB2EN_SPI1EN  (1U << 12)
+#define CRM_APB2EN_TMR1EN   (1U << 11)
+#define CRM_APB2RST_TMR1RST (1U << 11)
+#define CRM_APB2EN_SPI1EN   (1U << 12)
 #define CRM_APB2RST_SPI1RST (1U << 12)
+
+#define AT32_TMR_CTRL1_TMREN      (1U << 0)
+#define AT32_TMR_CTRL1_OCMEN      (1U << 3)
+#define AT32_TMR_CTRL1_PRBEN      (1U << 7)
+#define AT32_TMR_IDEN_OVFIEN      (1U << 0)
+#define AT32_TMR_ISTS_OVFIF       (1U << 0)
+#define AT32_TMR_SWEVT_OVFSWTR    (1U << 0)
+#define AT32_TMR_CM1_C1OBEN       (1U << 3)
+#define AT32_TMR_CM1_C1OCTRL(n)   ((n) << 4)
+#define AT32_TMR_CCTRL_C1EN       (1U << 0)
+#define AT32_TMR_BRK_OEN          (1U << 15)
+
+#define AT32_TMR1_OVF_TMR10_NUMBER  25U
+#define AT32_TMR1_OVF_TMR10_HANDLER mock_tmr1_ovf_handler
+#define OSAL_IRQ_HANDLER(id)        void id(void)
+#define OSAL_IRQ_PROLOGUE()         do {} while (0)
+#define OSAL_IRQ_EPILOGUE()         do {} while (0)
 
 #define SPI_STS_TDBE       (1U << 1)
 #define SPI_STS_BF         (1U << 7)
@@ -96,13 +115,36 @@ typedef struct {
     volatile uint32_t DT;
 } mock_spi_regs_t;
 
+typedef struct {
+    volatile uint32_t CTRL1;
+    volatile uint32_t CTRL2;
+    volatile uint32_t STCTRL;
+    volatile uint32_t IDEN;
+    volatile uint32_t ISTS;
+    volatile uint32_t SWEVT;
+    volatile uint32_t CM1;
+    volatile uint32_t CM2;
+    volatile uint32_t CCTRL;
+    volatile uint32_t CVAL;
+    volatile uint32_t DIV;
+    volatile uint32_t PR;
+    volatile uint32_t RPR;
+    volatile uint32_t CDT[4];
+    volatile uint32_t BRK;
+} mock_tmr_regs_t;
+
 extern mock_gpio_regs_t mock_gpioa_regs;
 extern mock_crm_regs_t  mock_crm_regs;
 extern mock_spi_regs_t  mock_spi1_regs;
+extern mock_tmr_regs_t  mock_tmr1_regs;
 
-#define GPIOA (&mock_gpioa_regs)
-#define CRM   (&mock_crm_regs)
-#define SPI1  (&mock_spi1_regs)
+#define GPIOA     (&mock_gpioa_regs)
+#define CRM       (&mock_crm_regs)
+#define SPI1      (&mock_spi1_regs)
+#define AT32_TMR1 (&mock_tmr1_regs)
+
+void nvicEnableVector(uint32_t n, uint32_t prio);
+void nvicDisableVector(uint32_t n);
 
 static inline void __NOP(void) {}
 
@@ -345,6 +387,7 @@ void           usbWakeupHost(USBDriver *usbp);
 host_driver_t *host_get_driver(void);
 led_t          host_keyboard_led_state(void);
 
+void eeconfig_read_keymap(keymap_config_t *cfg);
 void eeconfig_update_keymap(const keymap_config_t *cfg);
 void clear_keyboard(void);
 void reset_keyboard(void);
@@ -407,6 +450,10 @@ typedef struct {
     size_t   spi_last_count;
     uint32_t le_pulse_count;
     uint32_t latch_sck_edges; /* rising edges on PA5 while PA4==1 and PA5 is GPIO PP */
+
+    /* TMR1 NVIC state */
+    bool     tmr1_irq_enabled;
+    uint32_t tmr1_irq_prio;
 
     /* PWM / GPT state */
     bool          pwm_running;

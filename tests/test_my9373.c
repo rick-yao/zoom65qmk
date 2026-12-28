@@ -7,26 +7,26 @@
 #include <stdio.h>
 #include <string.h>
 
-static void expected_col_indices(uint8_t col, uint8_t *g_idx, uint8_t *r_idx, uint8_t *b_idx) {
+static void expected_col_indices(uint8_t col, uint8_t *r_idx, uint8_t *g_idx, uint8_t *b_idx) {
     if (col < 5U) {
         uint8_t base = (uint8_t)(col * 3U);
-        *g_idx = (uint8_t)(base + 0U);
-        *r_idx = (uint8_t)(base + 1U);
+        *r_idx = (uint8_t)(base + 0U);
+        *g_idx = (uint8_t)(base + 1U);
         *b_idx = (uint8_t)(base + 2U);
     } else if (col < 10U) {
         uint8_t base = (uint8_t)(16U + (col - 5U) * 3U);
-        *g_idx = (uint8_t)(base + 0U);
-        *r_idx = (uint8_t)(base + 1U);
+        *r_idx = (uint8_t)(base + 0U);
+        *g_idx = (uint8_t)(base + 1U);
         *b_idx = (uint8_t)(base + 2U);
     } else if (col < 15U) {
         uint8_t base = (uint8_t)(32U + (col - 10U) * 3U);
-        *g_idx = (uint8_t)(base + 0U);
-        *r_idx = (uint8_t)(base + 1U);
+        *r_idx = (uint8_t)(base + 0U);
+        *g_idx = (uint8_t)(base + 1U);
         *b_idx = (uint8_t)(base + 2U);
     } else {
-        /* Col 15 split across 16th channel of Chip 0, Chip 1, Chip 2 */
-        *g_idx = 15U;
-        *r_idx = 31U;
+        /* Col 15 split across 16th channel of Chip 0 (R), Chip 1 (G), Chip 2 (B) */
+        *r_idx = 15U;
+        *g_idx = 31U;
         *b_idx = 47U;
     }
 }
@@ -37,8 +37,8 @@ static void test_all_16_columns_and_scaling(void) {
     /* Exhaustively test all 5 rows x 16 columns in USB (full-scale) and battery (/3) modes */
     for (uint8_t row = 0; row < MY9373_ROWS; row++) {
         for (uint8_t col = 0; col < MY9373_COLS; col++) {
-            uint8_t g_idx = 0, r_idx = 0, b_idx = 0;
-            expected_col_indices(col, &g_idx, &r_idx, &b_idx);
+            uint8_t r_idx = 0, g_idx = 0, b_idx = 0;
+            expected_col_indices(col, &r_idx, &g_idx, &b_idx);
 
             const uint8_t r = 0xAAU;
             const uint8_t g = 0x55U;
@@ -72,19 +72,19 @@ static void test_all_16_columns_and_scaling(void) {
         }
     }
 
-    /* Spot-check critical boundary columns explicitly against stock disassembly @0x0800bf74..0x0800c01c */
+    /* Spot-check critical boundary columns (true hardware R, G, B order) */
     my9373_fb_clear(&fb);
-    my9373_fb_set_rc(&fb, 0, 4, 0x11, 0x22, 0x33, false);  /* Col 4:  words 12(G), 13(R), 14(B) */
-    my9373_fb_set_rc(&fb, 0, 5, 0x44, 0x55, 0x66, false);  /* Col 5:  words 16(G), 17(R), 18(B) */
-    my9373_fb_set_rc(&fb, 0, 10, 0x77, 0x88, 0x99, false); /* Col 10: words 32(G), 33(R), 34(B) */
-    my9373_fb_set_rc(&fb, 0, 14, 0xA1, 0xB2, 0xC3, false); /* Col 14: words 44(G), 45(R), 46(B) */
-    my9373_fb_set_rc(&fb, 0, 15, 0xD4, 0xE5, 0xF6, false); /* Col 15: split 15(G), 31(R), 47(B) */
+    my9373_fb_set_rc(&fb, 0, 4, 0x11, 0x22, 0x33, false);  /* Col 4:  words 12(R), 13(G), 14(B) */
+    my9373_fb_set_rc(&fb, 0, 5, 0x44, 0x55, 0x66, false);  /* Col 5:  words 16(R), 17(G), 18(B) */
+    my9373_fb_set_rc(&fb, 0, 10, 0x77, 0x88, 0x99, false); /* Col 10: words 32(R), 33(G), 34(B) */
+    my9373_fb_set_rc(&fb, 0, 14, 0xA1, 0xB2, 0xC3, false); /* Col 14: words 44(R), 45(G), 46(B) */
+    my9373_fb_set_rc(&fb, 0, 15, 0xD4, 0xE5, 0xF6, false); /* Col 15: split 15(R), 31(G), 47(B) */
 
-    assert(fb.words[0][12] == 0x2200U && fb.words[0][13] == 0x1100U && fb.words[0][14] == 0x3300U);
-    assert(fb.words[0][16] == 0x5500U && fb.words[0][17] == 0x4400U && fb.words[0][18] == 0x6600U);
-    assert(fb.words[0][32] == 0x8800U && fb.words[0][33] == 0x7700U && fb.words[0][34] == 0x9900U);
-    assert(fb.words[0][44] == 0xB200U && fb.words[0][45] == 0xA100U && fb.words[0][46] == 0xC300U);
-    assert(fb.words[0][15] == 0xE500U && fb.words[0][31] == 0xD400U && fb.words[0][47] == 0xF600U);
+    assert(fb.words[0][12] == 0x1100U && fb.words[0][13] == 0x2200U && fb.words[0][14] == 0x3300U);
+    assert(fb.words[0][16] == 0x4400U && fb.words[0][17] == 0x5500U && fb.words[0][18] == 0x6600U);
+    assert(fb.words[0][32] == 0x7700U && fb.words[0][33] == 0x8800U && fb.words[0][34] == 0x9900U);
+    assert(fb.words[0][44] == 0xA100U && fb.words[0][45] == 0xB200U && fb.words[0][46] == 0xC300U);
+    assert(fb.words[0][15] == 0xD400U && fb.words[0][31] == 0xE500U && fb.words[0][47] == 0xF600U);
 
     /* Out-of-bounds and NULL safety */
     my9373_fb_clear(NULL);
@@ -118,13 +118,13 @@ static void test_serialize_row_spi(void) {
         assert(spi_out[32U + i] == (uint16_t)(0x1000U + (15U - i)));
     }
 
-    /* Verify Col 15 split channels land at exact SPI output indices 0 (B), 16 (R), 32 (G) */
+    /* Verify Col 15 split channels land at exact SPI output indices 0 (B), 16 (G), 32 (R) */
     my9373_fb_clear(&fb);
     my9373_fb_set_rc(&fb, 1, 15, 0x12, 0x34, 0x56, false);
     my9373_serialize_row_spi(&fb, 1, spi_out);
     assert(spi_out[0] == 0x5600U);  /* Col 15 B (word 47 -> first word of Chip 2 reversed) */
-    assert(spi_out[16] == 0x1200U); /* Col 15 R (word 31 -> first word of Chip 1 reversed) */
-    assert(spi_out[32] == 0x3400U); /* Col 15 G (word 15 -> first word of Chip 0 reversed) */
+    assert(spi_out[16] == 0x3400U); /* Col 15 G (word 31 -> first word of Chip 1 reversed) */
+    assert(spi_out[32] == 0x1200U); /* Col 15 R (word 15 -> first word of Chip 0 reversed) */
     for (size_t i = 0; i < MY9373_WORDS_PER_ROW; i++) {
         if (i == 0 || i == 16 || i == 32) {
             continue;
@@ -286,15 +286,15 @@ static void test_led_to_slot(void) {
     for (uint8_t idx = 0; idx < MY9373_LED_COUNT; idx++) {
         my9373_rc_t       rc   = {255, 255};
         my9373_led_slot_t slot = {255, 255, 255, 255};
-        uint8_t           exp_g = 0, exp_r = 0, exp_b = 0;
+        uint8_t           exp_r = 0, exp_g = 0, exp_b = 0;
 
         assert(my9373_led_to_rc(idx, &rc));
         assert(my9373_led_to_slot(idx, &slot));
-        expected_col_indices(rc.col, &exp_g, &exp_r, &exp_b);
+        expected_col_indices(rc.col, &exp_r, &exp_g, &exp_b);
 
         assert(slot.row == rc.row);
-        assert(slot.g_idx == exp_g);
         assert(slot.r_idx == exp_r);
+        assert(slot.g_idx == exp_g);
         assert(slot.b_idx == exp_b);
 
         assert(slot.row < MY9373_ROWS);
@@ -317,7 +317,7 @@ static void test_led_to_slot(void) {
     assert(!my9373_led_to_slot(MY9373_LED_COUNT, &sentinel));
     assert(!my9373_led_to_slot(MY9373_LED_COUNT + 1, &sentinel));
     assert(!my9373_led_to_slot(255, &sentinel));
-    assert(sentinel.row == 0xAA && sentinel.g_idx == 0xBB && sentinel.r_idx == 0xCC && sentinel.b_idx == 0xDD);
+    assert(sentinel.row == 0xAA && sentinel.r_idx == 0xBB && sentinel.g_idx == 0xCC && sentinel.b_idx == 0xDD);
 
     assert(!my9373_led_to_slot(0, NULL));
     assert(!my9373_led_to_slot(MY9373_LED_COUNT, NULL));

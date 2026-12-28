@@ -11,8 +11,17 @@
 
 extern const rgb_matrix_driver_t rgb_matrix_driver;
 extern led_config_t              g_led_config;
+extern void                      my9373_scan_isr(void);
 
 static const pin_t k_rows[MY9373_ROWS] = {C8, C7, C6, B10, F5};
+
+/* Simulate hardware 128-GCLK one-pulse completion: hardware clears TMREN and fires IRQ 25 */
+static void fire_tmr1_128_gclk_irq(void) {
+    assert((AT32_TMR1->CTRL1 & AT32_TMR_CTRL1_TMREN) != 0U);
+    AT32_TMR1->CTRL1 &= ~AT32_TMR_CTRL1_TMREN;
+    AT32_TMR1->ISTS |= AT32_TMR_ISTS_OVFIF;
+    my9373_scan_isr();
+}
 
 static int count_active_rows(uint8_t *out_active_row) {
     int cnt = 0;
@@ -56,9 +65,10 @@ static void test_init_usb_por_sequence(void) {
     rgb_matrix_driver.init();
 
     assert(g_mock.lock_depth == 0);
-    /* PB2 power rail ON, all 5 rows kept OFF during POR before first ISR tick */
+    /* PB2 power rail ON, Row 0 PMOS enabled and phase-locked to MY9373 Row 0 before first burst */
+    uint8_t active_row = 255;
     assert(g_mock.pin_level[B2] == 1U);
-    assert(count_active_rows(NULL) == 0);
+    assert(count_active_rows(&active_row) == 1 && active_row == 0U);
 
     /* 2 ms MY9373 POR wait executed */
     assert(g_mock.total_wait_ms == 2U);
@@ -70,22 +80,23 @@ static void test_init_usb_por_sequence(void) {
     assert((CRM->APB2EN & CRM_APB2EN_SPI1EN) != 0U);
     assert((CRM->APB2RST & CRM_APB2RST_SPI1RST) == 0U);
 
-    /* PWMD1: 144 MHz / 72 = 2.000 MHz, 50% duty = 36 */
-    assert(g_mock.pwm_running);
-    assert(g_mock.pwm_freq == AT32_TMRCLK2);
-    assert(g_mock.pwm_period == 72U);
-    assert(g_mock.pwm_duty == 36U);
+    /* TMR1 exact-128-GCLK hardware one-pulse engine: PR=71 (2MHz), CDT[0]=36 (50%), RPR=127 (128 GCLKs),
+     * PWM Mode 2 (OC1M=7), OCMEN=1, ARPEN=1, TMREN=1, BRK OEN=1, NVIC IRQ 25 enabled! */
+    assert((CRM->APB2EN & CRM_APB2EN_TMR1EN) != 0U);
+    assert((CRM->APB2RST & CRM_APB2RST_TMR1RST) == 0U);
+    assert(AT32_TMR1->PR == 71U);
+    assert(AT32_TMR1->CDT[0] == 36U);
+    assert(AT32_TMR1->RPR == 127U);
+    assert((AT32_TMR1->CM1 & AT32_TMR_CM1_C1OCTRL(7U)) == AT32_TMR_CM1_C1OCTRL(7U));
+    assert((AT32_TMR1->CTRL1 & (AT32_TMR_CTRL1_PRBEN | AT32_TMR_CTRL1_OCMEN | AT32_TMR_CTRL1_TMREN)) ==
+           (AT32_TMR_CTRL1_PRBEN | AT32_TMR_CTRL1_OCMEN | AT32_TMR_CTRL1_TMREN));
+    assert((AT32_TMR1->BRK & AT32_TMR_BRK_OEN) != 0U);
+    assert(g_mock.tmr1_irq_enabled && g_mock.tmr1_irq_prio == 6U);
 
-    /* GPTD3: 1 MHz tick, 64 us period (15.625 kHz) */
-    assert(g_mock.gpt_running);
-    assert(g_mock.gpt_freq == 1000000U);
-    assert(g_mock.gpt_interval == 64U);
-    assert(g_mock.gpt_cb != NULL);
-
-    /* Sync POR zero frame: 1 config LE pulse + 5 row LE pulses + 1 global latch LE pulse = 7,
-     * and exact 5 rising SCK edges during global latch! */
-    assert(g_mock.le_pulse_count == 7U);
-    assert(g_mock.latch_sck_edges == 5U);
+    /* Sync POR zero frame: pre-config latch (1) + config LE (1) + 5 row LEs + post-zero latch (1) = 8,
+     * and 2 * 5 = 10 rising SCK edges across the two global latches! */
+    assert(g_mock.le_pulse_count == 8U);
+    assert(g_mock.latch_sck_edges == 10U);
     assert(g_mock.pin_level[A4] == 0U);
     assert(((GPIOA->CFGLR >> 20U) & 0xFU) == 0xBU); /* PA5 restored to AF PP */
     assert(((GPIOA->CFGHR >> 0U) & 0xFU) == 0xBU);  /* PA8 in AF PP */
@@ -103,15 +114,15 @@ static void test_init_battery_boot_current_limit(void) {
     rgb_matrix_driver.set_color(0, 255, 255, 255);
     rgb_matrix_driver.flush();
     /* Last SPI1->DT written on Row 4 Col 0 is 0; test directly via setting Row 4 Col 0 (LED 60) */
-    g_mock.gpt_cb(&GPTD3);
-    g_mock.gpt_cb(&GPTD3);
-    g_mock.gpt_cb(&GPTD3);
-    g_mock.gpt_cb(&GPTD3);
-    g_mock.gpt_cb(&GPTD3); /* latch clears s_frame_pending */
+    fire_tmr1_128_gclk_irq();
+    fire_tmr1_128_gclk_irq();
+    fire_tmr1_128_gclk_irq();
+    fire_tmr1_128_gclk_irq();
+    fire_tmr1_128_gclk_irq(); /* latch clears s_frame_pending */
 
-    rgb_matrix_driver.set_color(60, 0x90, 0xC0, 0xFF); /* Row 4 Col 0 -> last 3 words sent in Row 4 */
+    rgb_matrix_driver.set_color(60, 0xC0, 0x90, 0xFF); /* Row 4 Col 0 -> last 3 words sent in Row 4 */
     rgb_matrix_driver.flush();
-    /* Last word shifted out of Row 4 is line[0] = G = (0xC0 << 8) / 3 = 0x4000 */
+    /* Last word shifted out of Row 4 is line[0] = R = (0xC0 << 8) / 3 = 0x4000 */
     assert(SPI1->DT == 0x4000U);
 }
 
@@ -128,7 +139,7 @@ static void test_scan_isr_round_robin_and_gpioa_safety(void) {
     /* Expected row sequence starting from s_active_row=0: 1, 2, 3, 4, 0, 1, 2, 3, 4, 0... */
     const uint8_t expected_seq[15] = {1, 2, 3, 4, 0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0};
     for (int tick = 0; tick < 15; tick++) {
-        g_mock.gpt_cb(&GPTD3);
+        fire_tmr1_128_gclk_irq();
 
         uint8_t active = 255;
         assert(count_active_rows(&active) == 1);
@@ -153,7 +164,7 @@ static void test_frame_boundary_latch_only(void) {
     rgb_matrix_driver.init();
 
     /* Advance 1 tick so s_active_row == 1 */
-    g_mock.gpt_cb(&GPTD3);
+    fire_tmr1_128_gclk_irq();
     uint8_t active = 255;
     assert(count_active_rows(&active) == 1 && active == 1U);
 
@@ -162,28 +173,28 @@ static void test_frame_boundary_latch_only(void) {
     rgb_matrix_driver.flush();
 
     /* Tick 1 -> row 2: must NOT latch yet */
-    g_mock.gpt_cb(&GPTD3);
+    fire_tmr1_128_gclk_irq();
     assert(count_active_rows(&active) == 1 && active == 2U);
     assert(g_mock.latch_sck_edges == edges_before);
 
     /* Tick 2 -> row 3: must NOT latch yet */
-    g_mock.gpt_cb(&GPTD3);
+    fire_tmr1_128_gclk_irq();
     assert(count_active_rows(&active) == 1 && active == 3U);
     assert(g_mock.latch_sck_edges == edges_before);
 
     /* Tick 3 -> row 4: must NOT latch yet */
-    g_mock.gpt_cb(&GPTD3);
+    fire_tmr1_128_gclk_irq();
     assert(count_active_rows(&active) == 1 && active == 4U);
     assert(g_mock.latch_sck_edges == edges_before);
 
     /* Tick 4 -> Row 4 wraps to Row 0: MUST execute exact 5-clock global latch now! */
-    g_mock.gpt_cb(&GPTD3);
+    fire_tmr1_128_gclk_irq();
     assert(count_active_rows(&active) == 1 && active == 0U);
     assert(g_mock.latch_sck_edges == edges_before + 5U);
 
     /* Subsequent Row 4 -> Row 0 wrap without another flush must NOT latch again */
     for (int i = 0; i < 5; i++) {
-        g_mock.gpt_cb(&GPTD3);
+        fire_tmr1_128_gclk_irq();
     }
     assert(g_mock.latch_sck_edges == edges_before + 5U);
 }
@@ -208,7 +219,7 @@ static void test_flush_skips_while_frame_pending(void) {
 
     /* Let ISR wrap to Row 0 to consume s_frame_pending */
     for (int i = 0; i < 5; i++) {
-        g_mock.gpt_cb(&GPTD3);
+        fire_tmr1_128_gclk_irq();
     }
 
     /* Now next flush() succeeds cleanly */
@@ -222,7 +233,7 @@ static void test_power_off_and_recovery(void) {
     mock_reset();
     g_mock.pin_level[A9] = 1U;
     rgb_matrix_driver.init();
-    g_mock.gpt_cb(&GPTD3); /* row 1 active */
+    fire_tmr1_128_gclk_irq(); /* row 1 active */
     assert(count_active_rows(NULL) == 1);
 
     /* Cache a non-zero color */
@@ -231,9 +242,10 @@ static void test_power_off_and_recovery(void) {
     /* Power OFF */
     my9373_set_power(false);
     assert(g_mock.lock_depth == 0);
-    assert(!g_mock.gpt_running);
-    assert(!g_mock.pwm_running);
-    assert(g_mock.pwm_duty == 0U);
+    assert(!g_mock.tmr1_irq_enabled);
+    assert(AT32_TMR1->CTRL1 == 0U);
+    assert(AT32_TMR1->IDEN == 0U);
+    assert(AT32_TMR1->BRK == 0U);
     assert((SPI1->CTRL1 & SPI_CTRL1_SPIEN) == 0U);
     assert(count_active_rows(NULL) == 0);
     assert(g_mock.pin_level[B2] == 0U);
@@ -257,12 +269,12 @@ static void test_power_off_and_recovery(void) {
     my9373_set_power(true);
     assert(g_mock.pin_level[B2] == 1U);
     assert(g_mock.total_wait_ms == wait_before + 2U);
-    assert(g_mock.pwm_running && g_mock.gpt_running);
+    assert(g_mock.tmr1_irq_enabled && (AT32_TMR1->CTRL1 & AT32_TMR_CTRL1_TMREN) != 0U);
     assert((SPI1->CTRL1 & SPI_CTRL1_SPIEN) != 0U);
 
-    /* Next flush shifts cached LED 60 (Row 4 Col 0 G = 0x2000) */
+    /* Next flush shifts cached LED 60 (Row 4 Col 0 R = 0x1000) */
     rgb_matrix_driver.flush();
-    assert(SPI1->DT == 0x2000U);
+    assert(SPI1->DT == 0x1000U);
 }
 
 /* 8. Dynamic battery mode toggle rebuilds framebuffer and is no-op when unchanged */
@@ -271,13 +283,13 @@ static void test_battery_mode_toggle(void) {
     g_mock.pin_level[A9] = 1U;
     rgb_matrix_driver.init();
 
-    rgb_matrix_driver.set_color(60, 0x00, 0x90, 0x00); /* Row 4 Col 0 G = 0x9000 on USB */
+    rgb_matrix_driver.set_color(60, 0x90, 0x00, 0x00); /* Row 4 Col 0 R = 0x9000 on USB */
     rgb_matrix_driver.flush();
     assert(SPI1->DT == 0x9000U);
 
     /* Complete latch */
     for (int i = 0; i < 5; i++) {
-        g_mock.gpt_cb(&GPTD3);
+        fire_tmr1_128_gclk_irq();
     }
 
     /* Calling with same mode (false) must NOT mark dirty */
@@ -301,7 +313,7 @@ static void test_set_color_edge_cases_and_led_config(void) {
     /* Flush initial dirty state and latch */
     rgb_matrix_driver.flush();
     for (int i = 0; i < 5; i++) {
-        g_mock.gpt_cb(&GPTD3);
+        fire_tmr1_128_gclk_irq();
     }
 
     /* Setting identical color (0,0,0) must not trigger redundant SPI flush */
@@ -317,8 +329,8 @@ static void test_set_color_edge_cases_and_led_config(void) {
     rgb_matrix_driver.flush();
     assert(g_mock.le_pulse_count == le_clean);
 
-    /* set_color_all sets all 71 LEDs cleanly */
-    rgb_matrix_driver.set_color_all(0x11, 0x60, 0x22);
+    /* set_color_all sets all 71 LEDs cleanly (last word shifted out of Row 4 is line[0] = R) */
+    rgb_matrix_driver.set_color_all(0x60, 0x11, 0x22);
     rgb_matrix_driver.flush();
     assert(SPI1->DT == 0x6000U);
 

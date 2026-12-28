@@ -9,6 +9,7 @@
 mock_gpio_regs_t mock_gpioa_regs;
 mock_crm_regs_t  mock_crm_regs;
 mock_spi_regs_t  mock_spi1_regs;
+mock_tmr_regs_t  mock_tmr1_regs;
 SerialDriver     SD2;
 PWMDriver        PWMD1;
 GPTDriver        GPTD3;
@@ -38,6 +39,7 @@ void mock_reset(void) {
     memset(&mock_gpioa_regs, 0, sizeof(mock_gpioa_regs));
     memset(&mock_crm_regs, 0, sizeof(mock_crm_regs));
     memset(&mock_spi1_regs, 0, sizeof(mock_spi1_regs));
+    memset(&mock_tmr1_regs, 0, sizeof(mock_tmr1_regs));
     memset(&keymap_config, 0, sizeof(keymap_config));
 
     /* Pre-populate non-RGB GPIOA config nibbles with recognizable sentinels
@@ -182,6 +184,19 @@ void gpio_set_pin_input_high(pin_t pin) {
 
 void gpio_set_pin_output_push_pull(pin_t pin) {
     palSetLineMode(pin, PAL_MODE_OUTPUT_PUSHPULL);
+}
+
+void nvicEnableVector(uint32_t n, uint32_t prio) {
+    if (n == AT32_TMR1_OVF_TMR10_NUMBER) {
+        g_mock.tmr1_irq_enabled = true;
+        g_mock.tmr1_irq_prio    = prio;
+    }
+}
+
+void nvicDisableVector(uint32_t n) {
+    if (n == AT32_TMR1_OVF_TMR10_NUMBER) {
+        g_mock.tmr1_irq_enabled = false;
+    }
 }
 
 void gpio_write_pin_high(pin_t pin) {
@@ -362,8 +377,18 @@ led_t host_keyboard_led_state(void) {
     return g_mock.host_leds;
 }
 
+static keymap_config_t s_mock_eeconfig_keymap = {.raw = 0};
+
+void eeconfig_read_keymap(keymap_config_t *cfg) {
+    if (cfg != NULL) {
+        *cfg = s_mock_eeconfig_keymap;
+    }
+}
+
 void eeconfig_update_keymap(const keymap_config_t *cfg) {
-    (void)cfg;
+    if (cfg != NULL) {
+        s_mock_eeconfig_keymap = *cfg;
+    }
     g_mock.eeconfig_keymap_writes++;
 }
 
