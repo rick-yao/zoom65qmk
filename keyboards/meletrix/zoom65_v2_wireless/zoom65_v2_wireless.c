@@ -61,10 +61,12 @@ static void zoom65_set_os_mode(bool mac_mode) {
 
 void eeconfig_init_kb(void) {
     /* Read defaults written by eeconfig_init_quantum() first so oneshot_enable / autocorrect_enable
-     * are preserved, then default fresh EEPROM to Mac layout (swap LAlt/LGUI and RAlt/RGUI). */
+     * are preserved, then default fresh EEPROM to Mac layout + USB NKRO ON
+     * (Vial's qmk_settings_reset() clears keymap_config.raw = 0, overriding NKRO_DEFAULT_ON). */
     eeconfig_read_keymap(&keymap_config);
     keymap_config.swap_lalt_lgui = true;
     keymap_config.swap_ralt_rgui = true;
+    keymap_config.nkro           = true;
     eeconfig_update_keymap(&keymap_config);
     eeconfig_init_user();
 }

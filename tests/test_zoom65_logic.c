@@ -475,6 +475,7 @@ static void test_eeconfig_init_mac_default_preserves_flags(void) {
     eeconfig_init_kb();
     assert(keymap_config.swap_lalt_lgui == true);
     assert(keymap_config.swap_ralt_rgui == true);
+    assert(keymap_config.nkro == true);
     assert((keymap_config.raw & 0x1400U) == 0x1400U);
 }
 
