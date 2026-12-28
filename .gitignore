@@ -1,0 +1,15 @@
+# Upstream Vial-QMK build tree & local Python environment
+vial-qmk/
+.venv/
+.toolchain/
+build/
+*.bin
+*.hex
+*.elf
+*.map
+*.o
+*.d
+.DS_Store
+__pycache__/
+*.pyc
+tests/bin/

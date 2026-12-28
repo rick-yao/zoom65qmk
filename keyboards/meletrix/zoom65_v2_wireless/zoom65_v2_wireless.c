@@ -1,0 +1,239 @@
+// Copyright 2026 Zoom65 V2 Open Firmware Contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#include "zoom65_v2_wireless.h"
+#include "bt_uart.h"
+#include "battery.h"
+#include "connection.h"
+#include "my9373_rgb.h"
+#include "usb_util.h"
+#include "wait.h"
+
+#define BT_PAIR_HOLD_MS     3000U
+#define BAT_LOW_CUTOFF_MV   3500U
+#define BAT_LOW_RECOVER_MV  3600U
+
+static uint8_t  bt_hold_channel    = 0;
+static uint16_t bt_hold_timer      = 0;
+static bool     bt_pair_triggered  = false;
+static bool     bat_check_active   = false;
+static bool     prev_usb_enumerated = false;
+static bool     low_bat_rgb_cutoff = false;
+static bool     bt_sleep_rgb_off   = false;
+
+void keyboard_pre_init_kb(void) {
+    /* Immediately pull PB2 and all 5 active-high RGB row PMOS gates LOW before rgb_matrix_init() */
+    my9373_early_gpio_safe();
+    /* Initialize VBUS / CHRG# / ADC1 before rgb_matrix_init() */
+    battery_init();
+    keyboard_pre_init_user();
+}
+
+void keyboard_post_init_kb(void) {
+    /* Use CONNECTION_HOST_AUTO by default so:
+     * - Enumerated USB PC automatically uses USB (and Vial works out of the box)
+     * - Unplugged OR plugged into a wall charger / power bank automatically uses Bluetooth */
+    connection_set_host_noeeprom(CONNECTION_HOST_AUTO);
+    prev_usb_enumerated = usb_connected_state();
+
+    if (!prev_usb_enumerated) {
+        bt_uart_request_boot_reconnect();
+    }
+
+    keyboard_post_init_user();
+}
+
+void housekeeping_task_kb(void) {
+    battery_task();
+
+    bool usb_present    = battery_is_usb_present();
+    bool usb_enumerated = usb_connected_state();
+
+    /* Track runtime USB hot-plug/unplug transitions */
+    if (prev_usb_enumerated && !usb_enumerated) {
+        /* USB unplugged: return from manual USB lock to AUTO and reconnect BT */
+        if (connection_get_host_raw() == CONNECTION_HOST_USB) {
+            connection_set_host_noeeprom(CONNECTION_HOST_AUTO);
+        }
+        bt_uart_request_boot_reconnect();
+    }
+    prev_usb_enumerated = usb_enumerated;
+
+    /* Automatically update MY9373 battery current-limit mode (1/3 scale on battery) */
+    my9373_set_battery_mode(!usb_present);
+
+    /* Low-battery RGB cutoff with hysteresis (prevent LiPo brown-out during Flash writes) */
+    uint16_t bat_mv = battery_get_mv();
+    if (usb_present || battery_is_charging()) {
+        low_bat_rgb_cutoff = false;
+    } else if (bat_mv > 0U && bat_mv < BAT_LOW_CUTOFF_MV) {
+        low_bat_rgb_cutoff = true;
+    } else if (bat_mv >= BAT_LOW_RECOVER_MV) {
+        low_bat_rgb_cutoff = false;
+    }
+
+#ifdef RGB_MATRIX_ENABLE
+    /* Gate PB2 RGB power rail + TMR1/TMR3 scan timers to eliminate idle drain */
+    bool need_rgb_power = rgb_matrix_is_enabled() && !low_bat_rgb_cutoff && !bt_sleep_rgb_off;
+    my9373_set_power(need_rgb_power);
+#endif
+
+    /* Handle 3-second long-press pairing for BT 1/2/3 */
+    if (bt_hold_channel != 0 && !bt_pair_triggered) {
+        if (timer_elapsed(bt_hold_timer) >= BT_PAIR_HOLD_MS) {
+            bt_pair_triggered = true;
+            bt_sleep_rgb_off  = false;
+            connection_set_host_noeeprom(CONNECTION_HOST_BLUETOOTH);
+            bt_uart_start_pairing(bt_hold_channel);
+        }
+    }
+
+    housekeeping_task_user();
+}
+
+void suspend_power_down_kb(void) {
+    my9373_set_power(false);
+    suspend_power_down_user();
+}
+
+void suspend_wakeup_init_kb(void) {
+#ifdef RGB_MATRIX_ENABLE
+    if (rgb_matrix_is_enabled() && !low_bat_rgb_cutoff && !bt_sleep_rgb_off) {
+        my9373_set_power(true);
+    }
+#endif
+    suspend_wakeup_init_user();
+}
+
+bool shutdown_kb(bool jump_to_bootloader) {
+    if (!shutdown_user(jump_to_bootloader)) {
+        return false;
+    }
+    /* Cleanly turn off PB2 + all 5 row PMOS switches before reset / ROM DFU jump */
+    my9373_set_power(false);
+    if (jump_to_bootloader) {
+        usb_disconnect();
+        wait_ms(50);
+    }
+    return true;
+}
+
+bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
+    if (!process_record_user(keycode, record)) {
+        return false;
+    }
+
+    /* Any keypress after KC_BT_SLEEP wakes RGB if it was only suppressed by sleep */
+    if (record->event.pressed && bt_sleep_rgb_off && keycode != KC_BT_SLEEP) {
+        bt_sleep_rgb_off = false;
+    }
+
+    switch (keycode) {
+        case KC_BT_HOST1:
+        case KC_BT_HOST2:
+        case KC_BT_HOST3: {
+            uint8_t ch = (uint8_t)(keycode - KC_BT_HOST1 + 1);
+            if (record->event.pressed) {
+                bt_hold_channel   = ch;
+                bt_hold_timer     = timer_read();
+                bt_pair_triggered = false;
+            } else {
+                if (bt_hold_channel == ch && !bt_pair_triggered) {
+                    connection_set_host_noeeprom(CONNECTION_HOST_BLUETOOTH);
+                    bt_uart_select_and_connect(ch);
+                }
+                bt_hold_channel   = 0;
+                bt_pair_triggered = false;
+            }
+            return false;
+        }
+        case KC_OUT_USB:
+            if (record->event.pressed) {
+                /* Only lock to USB if actually enumerated with a host; otherwise stay AUTO
+                 * so pressing Fn+Q on battery or a wall charger never drops keystrokes. */
+                connection_set_host_noeeprom(usb_connected_state() ? CONNECTION_HOST_USB : CONNECTION_HOST_AUTO);
+            }
+            return false;
+        case KC_BT_DISCONN:
+            if (record->event.pressed) {
+                bt_uart_disconnect();
+            }
+            return false;
+        case KC_BT_SLEEP:
+            if (record->event.pressed) {
+                bt_uart_enter_deepsleep();
+                bt_sleep_rgb_off = true;
+                my9373_set_power(false);
+            }
+            return false;
+        case KC_BAT_CHECK:
+            bat_check_active = record->event.pressed;
+            return false;
+        case KC_ZOOM_DFU:
+            if (record->event.pressed) {
+                /* Refuse to enter USB ROM DFU when unplugged so keyboard can never lock out on battery */
+                if (battery_is_usb_present()) {
+                    reset_keyboard();
+                }
+            }
+            return false;
+        default:
+            break;
+    }
+    return true;
+}
+
+#ifdef RGB_MATRIX_ENABLE
+bool rgb_matrix_indicators_kb(void) {
+    if (!rgb_matrix_indicators_user()) {
+        return false;
+    }
+
+    /* Caps Lock indicator on Caps Lock key (LED index 31 -> Row 2, Col 0) */
+    if (host_keyboard_led_state().caps_lock) {
+        rgb_matrix_set_color(31, 255, 255, 255);
+    }
+
+    /* Battery percentage indicator on number keys 1..0 (LED indices 1..10) when holding KC_BAT_CHECK */
+    if (bat_check_active) {
+        uint8_t level = battery_get_level_10(); // 0..10
+        bool    chrg  = battery_is_charging();
+        for (uint8_t i = 0; i < 10; i++) {
+            uint8_t led_idx = 1 + i; // Row 0, Col 1..10 ('1'..'0')
+            if (i < level) {
+                if (chrg) {
+                    rgb_matrix_set_color(led_idx, 0, 128, 255); // Blue when charging
+                } else if (level <= 2) {
+                    rgb_matrix_set_color(led_idx, 255, 0, 0);   // Red when low
+                } else {
+                    rgb_matrix_set_color(led_idx, 0, 255, 0);   // Green otherwise
+                }
+            } else {
+                rgb_matrix_set_color(led_idx, 0, 0, 0);
+            }
+        }
+    }
+
+    /* Bluetooth pairing blink on Z / X / C (LED indices 46, 47, 48 -> Row 3, Col 2/3/4) */
+    if (bt_uart_get_state() == BT_STATE_PAIRING) {
+        uint8_t ch = bt_uart_get_channel();
+        if (ch >= 1 && ch <= 3) {
+            uint8_t led_idx = (uint8_t)(46 + (ch - 1));
+            if ((timer_read() / 250) & 1) {
+                if (ch == 1) {
+                    rgb_matrix_set_color(led_idx, 0, 255, 0);   // Green (BT1)
+                } else if (ch == 2) {
+                    rgb_matrix_set_color(led_idx, 0, 0, 255);   // Blue (BT2)
+                } else {
+                    rgb_matrix_set_color(led_idx, 255, 200, 0); // Yellow (BT3)
+                }
+            } else {
+                /* Explicitly clear LED on off-phase so blink is crisp over active RGB effects */
+                rgb_matrix_set_color(led_idx, 0, 0, 0);
+            }
+        }
+    }
+
+    return true;
+}
+#endif

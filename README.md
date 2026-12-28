@@ -1,0 +1,47 @@
+# Zoom65 V2 Wireless RGB — Open-Source QMK / Vial Firmware
+
+基于静态逆向官方原厂固件（`WQ204A1UBT2`）开发的 **Meletrix Zoom65 V2 Wireless RGB**（主控 `AT32F415RCT7-7`）全功能开源 QMK / Vial 固件：
+
+- **有线 USB + Vial 实时改键**（6 层键位、Tap Dance、Combo、Key Override、16 宏、编码器映射；支持自动 USB/蓝牙热切换，即使在蓝牙输入模式下插线也能继续通过 USB 使用 Vial，插充电头不会误锁 USB）
+- **蓝牙无线模块驱动**（`USART2` `PA2/PA3` 115200 8N1 + `PC2` 硬件复位唤醒 + 3 通道切换/长按 3 秒配对 + 原始二进制 `AT+HID=` 上报 + 电池开机自动重连）
+- **3× MY9373 RGB 矩阵驱动**（`SPI1` + `TMR1_CH1` 2MHz GCLK + `TMR3` 5 行动态扫描 + 完整非对称 16 列通道映射 + 上电先清零后扫描 + 电池 1/3 限流保护 + 休眠/关灯/低电自动关断 `PB2` 电源轨）
+- **电池电量监测与充电检测**（`PC3` ADC1 CH13 239.5 周期高精度采样 + 6:1 分压换算 + `PA0` 充电状态检测 + `PA9` USB VBUS 检测 + `<3.5V` 低压自动关灯保护）
+- **保留原厂无损回滚安全区**：自定义链接脚本硬性限制固件体积 `≤ 120 KB`（`0x08000000..0x0801DFFF`），模拟 EEPROM 硬锁定在 Flash 顶部扇区 `124..127`（`0x0803E000..0x0803FFFF`），完全避开 `0x0801E400` 出厂 UID 授权区；内置 `Fn+R` 仅限插线 DFU 保护与按住 `Esc` 上电 Bootmagic 进入 DFU。
+
+完整逆向文档见 [docs/HARDWARE_SPEC.md](docs/HARDWARE_SPEC.md)。
+
+## 快速命令
+
+```bash
+# 运行全部主机端 C 单元测试（含 ASan + UBSan）
+make test
+
+# 编译 ARM Cortex-M4 固件（输出至 build/）
+make build
+
+# 运行编译产物静态安全审计（检查向量表、16MHz 时钟寄存器、Flash 边界、Vial JSON）
+make verify
+
+# 一键全部执行（单元测试 + 编译 + 二进制验证）
+make all
+```
+
+## 回家后首次刷机安全步骤（必读）
+
+> **警告**：原厂固件启动时会校验 Flash `0x0801E400` 处的出厂 UID 数据。**首次刷机前务必先做 256 KB 全片备份，且绝不要执行整片擦除（Mass Erase）！**
+
+1. 让键盘进入 AT32 ROM USB DFU 模式（`2E3C:DF11`）：
+   - 按住 **`B`** 键插上 USB 线（或通过原厂 VIA 发送 `0x0B` 跳转命令）。
+2. 检查设备并备份完整 256 KB Flash：
+   ```bash
+   ./tools/flash_and_backup.sh check
+   ./tools/flash_and_backup.sh backup zoom65v2_factory_256k.bin
+   ```
+3. 安全刷入自制开源 Vial 固件（脚本会自动校验体积 `< 120 KB` 并仅擦写必要页）：
+   ```bash
+   ./tools/flash_and_backup.sh flash build/meletrix_zoom65_v2_wireless_vial.bin
+   ```
+4. 如需 100% 恢复原厂固件：
+   ```bash
+   ./tools/flash_and_backup.sh restore zoom65v2_factory_256k.bin
+   ```
