@@ -23,10 +23,10 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         KC_LCTL,        KC_LGUI, KC_LALT,                   KC_SPC,  KC_SPC,  KC_SPC,                    KC_RALT, MO(1),            KC_LEFT, KC_DOWN, KC_RGHT
     ),
 
-    /* Layer 1: Stock Zoom65 V2 Fn layer + 2 new utilities on unused keys (Fn+V=BT Disconn, Fn+B=Bat Check) */
+    /* Layer 1: Fn layer (Fn+Q = Mac, Fn+W = Win; new utilities on unused keys: Fn+V=BT Disconn, Fn+B=Bat/Host Check) */
     [_FN] = LAYOUT(
         KC_GRV,         KC_F1,   KC_F2,   KC_F3,   KC_F4,   KC_F5,   KC_F6,   KC_F7,   KC_F8,   KC_F9,   KC_F10,  KC_F11,  KC_F12,  KC_TRNS, KC_TRNS, KC_TRNS,
-        KC_TRNS,        KC_WIN_MODE, KC_MAC_MODE, KC_TRNS, KC_TRNS, KC_TRNS, KC_TRNS, KC_TRNS, KC_TRNS, KC_TRNS, RM_HUEU, RM_SATU, RM_NEXT, RM_TOGG, KC_TRNS,
+        KC_TRNS,        KC_MAC_MODE, KC_WIN_MODE, KC_TRNS, KC_TRNS, KC_TRNS, KC_TRNS, KC_TRNS, KC_TRNS, KC_TRNS, RM_HUEU, RM_SATU, RM_NEXT, RM_TOGG, KC_TRNS,
         KC_BT_SLEEP,    KC_TRNS, KC_TRNS, KC_TRNS, KC_TRNS, KC_TRNS, KC_TRNS, KC_TRNS, KC_TRNS, KC_TRNS, RM_HUED, RM_SATD,          KC_TRNS,          KC_TRNS,
         KC_TRNS,KC_TRNS,KC_BT_HOST1, KC_BT_HOST2, KC_BT_HOST3, KC_BT_DISCONN, KC_BAT_CHECK, KC_TRNS, KC_TRNS, KC_TRNS, KC_TRNS, KC_LAMP_TEST, MO(2), RM_VALU, KC_TRNS,
         KC_TRNS,        KC_TRNS, KC_TRNS,                   KC_OUT_USB, KC_OUT_USB, KC_OUT_USB,          KC_TRNS, KC_TRNS,          RM_SPDD, RM_VALD, RM_SPDU
