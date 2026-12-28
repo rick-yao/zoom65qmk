@@ -20,6 +20,7 @@ static uint16_t bt_hold_timer         = 0;
 static bool     bt_pair_triggered     = false;
 static bool     bat_check_active      = false;
 static bool     prev_usb_enumerated   = false;
+static bool     usb_was_enumerated    = false;
 static bool     low_bat_rgb_cutoff    = false;
 static bool     bt_sleep_rgb_off      = false;
 static uint8_t  lamp_test_stage       = 0; /* 0=off, 1=White, 2=Red, 3=Green, 4=Blue */
@@ -27,7 +28,10 @@ static bool     indicator_temp_rgb_on = false;
 static uint16_t active_os_keycode     = KC_NO;
 
 static bool zoom65_is_usb_pc_asleep(void) {
+    /* Only treat USB_SUSPENDED as a sleeping host PC if USB actually enumerated since VBUS rose.
+     * Prevents dumb wall chargers / power banks (VBUS=1, USB_SUSPENDED, never enumerated) from dimming RGB! */
     return battery_is_usb_present() &&
+           usb_was_enumerated &&
            (USB_DRIVER.state == USB_SUSPENDED) &&
            (connection_get_host() != CONNECTION_HOST_BLUETOOTH);
 }
@@ -57,6 +61,7 @@ void keyboard_post_init_kb(void) {
      * - Unplugged OR plugged into a wall charger / power bank automatically uses Bluetooth */
     connection_set_host_noeeprom(CONNECTION_HOST_AUTO);
     prev_usb_enumerated = usb_connected_state();
+    usb_was_enumerated  = prev_usb_enumerated;
 
     if (!prev_usb_enumerated) {
         bt_uart_request_boot_reconnect();
@@ -70,6 +75,12 @@ void housekeeping_task_kb(void) {
 
     bool usb_present    = battery_is_usb_present();
     bool usb_enumerated = usb_connected_state();
+
+    if (!usb_present) {
+        usb_was_enumerated = false;
+    } else if (usb_enumerated) {
+        usb_was_enumerated = true;
+    }
 
     /* Track runtime USB hot-plug/unplug transitions */
     if (prev_usb_enumerated && !usb_enumerated) {

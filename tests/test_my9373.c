@@ -183,11 +183,154 @@ static void test_led_to_rc(void) {
     assert(!my9373_led_to_rc(0, NULL));
 }
 
+static void test_fb_set_led_matches_set_rc(void) {
+    my9373_framebuffer_t fb_led;
+    my9373_framebuffer_t fb_rc;
+
+    /* Per-LED bit-for-bit equivalence across all 71 LEDs in both USB and battery modes */
+    for (int mode = 0; mode < 2; mode++) {
+        bool battery_mode = (mode == 1);
+        for (uint8_t idx = 0; idx < MY9373_LED_COUNT; idx++) {
+            my9373_rc_t rc = {0, 0};
+            assert(my9373_led_to_rc(idx, &rc));
+
+            uint8_t r = (uint8_t)((idx * 37U + 13U) & 0xFFU);
+            uint8_t g = (uint8_t)((idx * 73U + 91U) & 0xFFU);
+            uint8_t b = (uint8_t)((idx * 113U + 211U) & 0xFFU);
+
+            my9373_fb_clear(&fb_led);
+            my9373_fb_clear(&fb_rc);
+
+            my9373_fb_set_led(&fb_led, idx, r, g, b, battery_mode);
+            my9373_fb_set_rc(&fb_rc, rc.row, rc.col, r, g, b, battery_mode);
+
+            assert(memcmp(&fb_led, &fb_rc, sizeof(fb_led)) == 0);
+        }
+
+        /* Full-frame simultaneous population equivalence + SPI serialization equivalence */
+        my9373_fb_clear(&fb_led);
+        my9373_fb_clear(&fb_rc);
+        for (uint8_t idx = 0; idx < MY9373_LED_COUNT; idx++) {
+            my9373_rc_t rc = {0, 0};
+            assert(my9373_led_to_rc(idx, &rc));
+
+            uint8_t r = (uint8_t)(idx * 3U + 1U);
+            uint8_t g = (uint8_t)(255U - idx * 3U);
+            uint8_t b = (uint8_t)((idx * 19U) & 0xFFU);
+
+            my9373_fb_set_led(&fb_led, idx, r, g, b, battery_mode);
+            my9373_fb_set_rc(&fb_rc, rc.row, rc.col, r, g, b, battery_mode);
+        }
+        assert(memcmp(&fb_led, &fb_rc, sizeof(fb_led)) == 0);
+
+        for (uint8_t row = 0; row < MY9373_ROWS; row++) {
+            uint16_t spi_led[MY9373_WORDS_PER_ROW];
+            uint16_t spi_rc[MY9373_WORDS_PER_ROW];
+            my9373_serialize_row_spi(&fb_led, row, spi_led);
+            my9373_serialize_row_spi(&fb_rc, row, spi_rc);
+            assert(memcmp(spi_led, spi_rc, sizeof(spi_led)) == 0);
+        }
+    }
+
+    /* Out-of-bounds and NULL safety for my9373_fb_set_led() */
+    my9373_fb_clear(&fb_led);
+    my9373_fb_set_led(NULL, 0, 255, 255, 255, false);
+    my9373_fb_set_led(&fb_led, MY9373_LED_COUNT, 255, 255, 255, false);
+    my9373_fb_set_led(&fb_led, 255, 255, 255, 255, true);
+    my9373_fb_clear(&fb_rc);
+    assert(memcmp(&fb_led, &fb_rc, sizeof(fb_led)) == 0);
+}
+
+static void test_division_free_battery_scaling_exhaustive(void) {
+    my9373_framebuffer_t fb_rc;
+    my9373_framebuffer_t fb_led;
+
+    /* Exhaustively verify all 256 8-bit values (0..255) match exact integer ((v << 8) / 3) */
+    for (uint16_t v = 0; v <= 255U; v++) {
+        uint8_t  ch           = (uint8_t)v;
+        uint16_t expected_bat = (uint16_t)(((uint32_t)ch << 8) / 3U);
+        uint16_t expected_usb = (uint16_t)((uint16_t)ch << 8);
+
+        /* Battery mode via set_rc (col 0: G=0, R=1, B=2) and set_led (led 0 == R0C0) */
+        my9373_fb_clear(&fb_rc);
+        my9373_fb_clear(&fb_led);
+        my9373_fb_set_rc(&fb_rc, 0, 0, ch, ch, ch, true);
+        my9373_fb_set_led(&fb_led, 0, ch, ch, ch, true);
+
+        assert(fb_rc.words[0][0] == expected_bat);
+        assert(fb_rc.words[0][1] == expected_bat);
+        assert(fb_rc.words[0][2] == expected_bat);
+        assert(fb_led.words[0][0] == expected_bat);
+        assert(fb_led.words[0][1] == expected_bat);
+        assert(fb_led.words[0][2] == expected_bat);
+
+        /* USB full-scale mode via set_rc and set_led */
+        my9373_fb_clear(&fb_rc);
+        my9373_fb_clear(&fb_led);
+        my9373_fb_set_rc(&fb_rc, 0, 0, ch, ch, ch, false);
+        my9373_fb_set_led(&fb_led, 0, ch, ch, ch, false);
+
+        assert(fb_rc.words[0][0] == expected_usb);
+        assert(fb_rc.words[0][1] == expected_usb);
+        assert(fb_rc.words[0][2] == expected_usb);
+        assert(fb_led.words[0][0] == expected_usb);
+        assert(fb_led.words[0][1] == expected_usb);
+        assert(fb_led.words[0][2] == expected_usb);
+    }
+}
+
+static void test_led_to_slot(void) {
+    bool word_used[MY9373_ROWS][MY9373_WORDS_PER_ROW];
+    memset(word_used, 0, sizeof(word_used));
+
+    for (uint8_t idx = 0; idx < MY9373_LED_COUNT; idx++) {
+        my9373_rc_t       rc   = {255, 255};
+        my9373_led_slot_t slot = {255, 255, 255, 255};
+        uint8_t           exp_g = 0, exp_r = 0, exp_b = 0;
+
+        assert(my9373_led_to_rc(idx, &rc));
+        assert(my9373_led_to_slot(idx, &slot));
+        expected_col_indices(rc.col, &exp_g, &exp_r, &exp_b);
+
+        assert(slot.row == rc.row);
+        assert(slot.g_idx == exp_g);
+        assert(slot.r_idx == exp_r);
+        assert(slot.b_idx == exp_b);
+
+        assert(slot.row < MY9373_ROWS);
+        assert(slot.g_idx < MY9373_WORDS_PER_ROW);
+        assert(slot.r_idx < MY9373_WORDS_PER_ROW);
+        assert(slot.b_idx < MY9373_WORDS_PER_ROW);
+        assert(slot.g_idx != slot.r_idx && slot.r_idx != slot.b_idx && slot.g_idx != slot.b_idx);
+
+        /* Verify no two LEDs collide on any framebuffer channel word */
+        assert(!word_used[slot.row][slot.g_idx]);
+        assert(!word_used[slot.row][slot.r_idx]);
+        assert(!word_used[slot.row][slot.b_idx]);
+        word_used[slot.row][slot.g_idx] = true;
+        word_used[slot.row][slot.r_idx] = true;
+        word_used[slot.row][slot.b_idx] = true;
+    }
+
+    /* Out-of-bounds and NULL checks leave output struct untouched */
+    my9373_led_slot_t sentinel = {0xAA, 0xBB, 0xCC, 0xDD};
+    assert(!my9373_led_to_slot(MY9373_LED_COUNT, &sentinel));
+    assert(!my9373_led_to_slot(MY9373_LED_COUNT + 1, &sentinel));
+    assert(!my9373_led_to_slot(255, &sentinel));
+    assert(sentinel.row == 0xAA && sentinel.g_idx == 0xBB && sentinel.r_idx == 0xCC && sentinel.b_idx == 0xDD);
+
+    assert(!my9373_led_to_slot(0, NULL));
+    assert(!my9373_led_to_slot(MY9373_LED_COUNT, NULL));
+}
+
 int main(void) {
     test_all_16_columns_and_scaling();
     test_serialize_row_spi();
     test_build_config_burst();
     test_led_to_rc();
+    test_fb_set_led_matches_set_rc();
+    test_division_free_battery_scaling_exhaustive();
+    test_led_to_slot();
     printf("test_my9373: ALL TESTS PASSED\n");
     return 0;
 }

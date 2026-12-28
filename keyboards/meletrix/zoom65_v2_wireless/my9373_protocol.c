@@ -35,6 +35,56 @@ static const my9373_rc_t k_my9373_led_map[MY9373_LED_COUNT] = {
     {4, 11}, {4, 12}, {4, 13}, {4, 14}, {4, 15},
 };
 
+/* Bit-exact division-free scaling: ((v << 8) / 3) == ((v * 0xAAABU) >> 9) for all v in 0..255.
+ * Replaces 2-12 cycle UDIV with single-cycle MUL + LSR on Cortex-M4. */
+static inline uint16_t my9373_scale_ch(uint8_t v, bool battery_mode) {
+    return battery_mode ? (uint16_t)(((uint32_t)v * 0xAAABU) >> 9) : (uint16_t)((uint16_t)v << 8);
+}
+
+#define MY9373_SLOT(r, c)                                                        \
+    {                                                                            \
+        (uint8_t)(r),                                                            \
+        (uint8_t)((c) < 5U ? ((c) * 3U) : (c) < 10U ? (16U + ((c) - 5U) * 3U)   \
+                                        : (c) < 15U ? (32U + ((c) - 10U) * 3U)   \
+                                                    : 15U),                      \
+        (uint8_t)((c) < 5U ? ((c) * 3U + 1U)                                     \
+                  : (c) < 10U ? (16U + ((c) - 5U) * 3U + 1U)                     \
+                  : (c) < 15U ? (32U + ((c) - 10U) * 3U + 1U)                    \
+                              : 31U),                                            \
+        (uint8_t)((c) < 5U ? ((c) * 3U + 2U)                                     \
+                  : (c) < 10U ? (16U + ((c) - 5U) * 3U + 2U)                     \
+                  : (c) < 15U ? (32U + ((c) - 10U) * 3U + 2U)                    \
+                              : 47U),                                            \
+    }
+
+/* Precomputed O(1) LED -> framebuffer (row, g_word, r_word, b_word) LUT in Flash (.rodata) */
+static const my9373_led_slot_t k_my9373_led_slots[MY9373_LED_COUNT] = {
+    /* Row 0 (indices 0..14) */
+    MY9373_SLOT(0, 0),  MY9373_SLOT(0, 1),  MY9373_SLOT(0, 2),  MY9373_SLOT(0, 3),
+    MY9373_SLOT(0, 4),  MY9373_SLOT(0, 5),  MY9373_SLOT(0, 6),  MY9373_SLOT(0, 7),
+    MY9373_SLOT(0, 8),  MY9373_SLOT(0, 9),  MY9373_SLOT(0, 10), MY9373_SLOT(0, 11),
+    MY9373_SLOT(0, 12), MY9373_SLOT(0, 13), MY9373_SLOT(0, 15),
+    /* Row 1 (indices 15..30) */
+    MY9373_SLOT(1, 0),  MY9373_SLOT(1, 1),  MY9373_SLOT(1, 2),  MY9373_SLOT(1, 3),
+    MY9373_SLOT(1, 4),  MY9373_SLOT(1, 5),  MY9373_SLOT(1, 6),  MY9373_SLOT(1, 7),
+    MY9373_SLOT(1, 8),  MY9373_SLOT(1, 9),  MY9373_SLOT(1, 10), MY9373_SLOT(1, 11),
+    MY9373_SLOT(1, 12), MY9373_SLOT(1, 13), MY9373_SLOT(1, 14), MY9373_SLOT(1, 15),
+    /* Row 2 (indices 31..44) */
+    MY9373_SLOT(2, 0),  MY9373_SLOT(2, 1),  MY9373_SLOT(2, 2),  MY9373_SLOT(2, 3),
+    MY9373_SLOT(2, 4),  MY9373_SLOT(2, 5),  MY9373_SLOT(2, 6),  MY9373_SLOT(2, 7),
+    MY9373_SLOT(2, 8),  MY9373_SLOT(2, 9),  MY9373_SLOT(2, 10), MY9373_SLOT(2, 11),
+    MY9373_SLOT(2, 14), MY9373_SLOT(2, 15),
+    /* Row 3 (indices 45..59) */
+    MY9373_SLOT(3, 0),  MY9373_SLOT(3, 2),  MY9373_SLOT(3, 3),  MY9373_SLOT(3, 4),
+    MY9373_SLOT(3, 5),  MY9373_SLOT(3, 6),  MY9373_SLOT(3, 7),  MY9373_SLOT(3, 8),
+    MY9373_SLOT(3, 9),  MY9373_SLOT(3, 10), MY9373_SLOT(3, 11), MY9373_SLOT(3, 12),
+    MY9373_SLOT(3, 13), MY9373_SLOT(3, 14), MY9373_SLOT(3, 15),
+    /* Row 4 (indices 60..70) */
+    MY9373_SLOT(4, 0),  MY9373_SLOT(4, 1),  MY9373_SLOT(4, 2),  MY9373_SLOT(4, 3),
+    MY9373_SLOT(4, 5),  MY9373_SLOT(4, 7),  MY9373_SLOT(4, 11), MY9373_SLOT(4, 12),
+    MY9373_SLOT(4, 13), MY9373_SLOT(4, 14), MY9373_SLOT(4, 15),
+};
+
 void my9373_fb_clear(my9373_framebuffer_t *fb) {
     if (fb == NULL) {
         return;
@@ -48,15 +98,9 @@ void my9373_fb_set_rc(my9373_framebuffer_t *fb, uint8_t row, uint8_t col,
         return;
     }
 
-    uint16_t r16 = (uint16_t)((uint16_t)r << 8);
-    uint16_t g16 = (uint16_t)((uint16_t)g << 8);
-    uint16_t b16 = (uint16_t)((uint16_t)b << 8);
-
-    if (battery_mode) {
-        r16 = (uint16_t)(r16 / 3U);
-        g16 = (uint16_t)(g16 / 3U);
-        b16 = (uint16_t)(b16 / 3U);
-    }
+    uint16_t r16 = my9373_scale_ch(r, battery_mode);
+    uint16_t g16 = my9373_scale_ch(g, battery_mode);
+    uint16_t b16 = my9373_scale_ch(b, battery_mode);
 
     uint16_t *line = fb->words[row];
 
@@ -82,6 +126,18 @@ void my9373_fb_set_rc(my9373_framebuffer_t *fb, uint8_t row, uint8_t col,
         line[31U] = r16;
         line[47U] = b16;
     }
+}
+
+void my9373_fb_set_led(my9373_framebuffer_t *fb, uint8_t led_index,
+                       uint8_t r, uint8_t g, uint8_t b, bool battery_mode) {
+    if (fb == NULL || led_index >= MY9373_LED_COUNT) {
+        return;
+    }
+    const my9373_led_slot_t slot = k_my9373_led_slots[led_index];
+    uint16_t               *line = fb->words[slot.row];
+    line[slot.g_idx]             = my9373_scale_ch(g, battery_mode);
+    line[slot.r_idx]             = my9373_scale_ch(r, battery_mode);
+    line[slot.b_idx]             = my9373_scale_ch(b, battery_mode);
 }
 
 void my9373_serialize_row_spi(const my9373_framebuffer_t *fb, uint8_t row,
@@ -126,5 +182,13 @@ bool my9373_led_to_rc(uint8_t led_index, my9373_rc_t *out) {
         return false;
     }
     *out = k_my9373_led_map[led_index];
+    return true;
+}
+
+bool my9373_led_to_slot(uint8_t led_index, my9373_led_slot_t *out) {
+    if (out == NULL || led_index >= MY9373_LED_COUNT) {
+        return false;
+    }
+    *out = k_my9373_led_slots[led_index];
     return true;
 }

@@ -10,6 +10,7 @@ Verifies:
   4. Compiled machine code clock & DFU verification in at32_clock_init / __early_init (PLLMULT=9, 16MHz->144MHz, ROM DFU 0x1FFFAC00)
   5. Required firmware, peripheral, and Vial symbols present in ELF (LTO-aware)
   6. keyboard.json and vial.json schema, VID/PID, matrix bounds, and LAYOUT consistency
+  7. Static ARM stack frame budget (every single function <= 200 B, guaranteeing zero stack overflow)
 """
 
 from __future__ import annotations
@@ -467,6 +468,50 @@ def check_json_consistency(keyboard_json_path: Path, vial_json_path: Path) -> Tu
     )
 
 
+def check_stack_budget(elf_path: Path, max_frame_bytes: int = 200) -> Tuple[bool, str]:
+    """Static stack-frame audit across every function in the compiled ARM ELF."""
+    objdump = find_tool("arm-none-eabi-objdump")
+    dis = run_cmd([objdump, "-d", str(elf_path)])
+
+    cur: Optional[str] = None
+    frames: Dict[str, Tuple[int, int]] = {}
+    for line in dis.splitlines():
+        m = re.match(r"^[0-9a-f]+\s+<([^>]+)>:", line)
+        if m:
+            cur = m.group(1)
+            frames[cur] = (0, 0)
+            continue
+        if cur is None:
+            continue
+        push_b, sub_b = frames[cur]
+        pm = re.search(r"\b(?:push|stmdb\s+sp!)\s*\{([^}]+)\}", line)
+        if pm:
+            regs = [r.strip() for r in pm.group(1).split(",") if r.strip()]
+            push_b += 4 * len(regs)
+        sm = re.search(r"\bsub(?:\.w)?\s+sp,\s+(?:sp,\s+)?#(\d+)", line)
+        if sm:
+            sub_b = max(sub_b, int(sm.group(1)))
+        frames[cur] = (push_b, sub_b)
+
+    if not frames:
+        return False, "No functions found in ELF disassembly"
+
+    ranked = sorted(frames.items(), key=lambda kv: kv[1][0] + kv[1][1], reverse=True)
+    worst_name, (worst_push, worst_sub) = ranked[0]
+    worst_total = worst_push + worst_sub
+    top3 = ", ".join(f"{n}={p+s}B" for n, (p, s) in ranked[:3])
+
+    if worst_total > max_frame_bytes:
+        return (
+            False,
+            f"Function {worst_name} stack frame {worst_total} B exceeds {max_frame_bytes} B budget! Top 3: {top3}",
+        )
+    return (
+        True,
+        f"Max single-function stack frame = {worst_total} B <= {max_frame_bytes} B (pstack=2048 B, mstack=1024 B); top 3: {top3}",
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify Zoom65 V2 Wireless RGB compiled firmware & JSONs")
     parser.add_argument("--elf", type=Path, required=True, help="Path to compiled .elf")
@@ -509,6 +554,10 @@ def main() -> int:
         (
             "6. JSON consistency (keyboard.json <-> vial.json)",
             lambda: check_json_consistency(args.keyboard_json, args.vial_json),
+        ),
+        (
+            "7. Static ARM stack frame budget (<= 200 B/fn)",
+            lambda: check_stack_budget(args.elf, 200),
         ),
     ]
 

@@ -131,8 +131,9 @@ static void my9373_global_latch(bool in_isr) {
 static void my9373_scan_isr(GPTDriver *gptp) {
     (void)gptp;
 
-    /* 1. Turn off all 5 high-side row PMOS switches (dead-time start) */
-    my9373_all_rows_off();
+    /* 1. Turn off ONLY the currently active high-side row PMOS switch (dead-time start;
+     * 1 GPIO write instead of 5 in the 15.625 kHz hot ISR — all other rows are already LOW). */
+    palClearLine(k_row_pins[s_active_row]);
 
     /* 2. Brief GCLK blanking pulse on PA8 matching stock firmware @0x08003a5a */
     palClearLine(ZOOM65_RGB_GCLK_PIN);
@@ -186,35 +187,45 @@ static void my9373_spi1_init(void) {
     CRM->APB2RST |= CRM_APB2RST_SPI1RST;
     CRM->APB2RST &= ~CRM_APB2RST_SPI1RST;
 
-    /* 16-bit Master TX, CPOL=0, CPHA=0, MSB-first, software CS high, DIV8 (9 MHz SCK) */
+    /* 16-bit Master TX, CPOL=0, CPHA=0, MSB-first, software CS high, DIV4 (18 MHz SCK,
+     * matching stock firmware @0x0800c686 for 2x faster RGB frame shifts). */
     SPI1->CTRL2 = 0U;
-    SPI1->CTRL1 = SPI_CTRL1_MSTEN | SPI_CTRL1_MDIV_1 | SPI_CTRL1_SWCSEN |
+    SPI1->CTRL1 = SPI_CTRL1_MSTEN | SPI_CTRL1_MDIV_0 | SPI_CTRL1_SWCSEN |
                   SPI_CTRL1_SWCSIL | SPI_CTRL1_FBN;
     SPI1->CTRL1 |= SPI_CTRL1_SPIEN;
 }
 
+/* Zero-copy, zero-stack-buffer SPI1 frame streamer (fb == NULL streams all-zero POR frame) */
 static void my9373_shift_frame_spi(const my9373_framebuffer_t *fb) {
-    /* 1. Send 3x MY9373 configuration burst: {0x003A, 0x923F} x 3 */
-    uint16_t cfg_burst[6];
-    my9373_build_config_burst(cfg_burst);
-
+    /* 1. Send 3x MY9373 configuration burst: {0x003A, 0x923F} x 3 (0 bytes stack) */
     palClearLine(ZOOM65_RGB_LE_PIN);
-    for (uint8_t i = 0U; i < 6U; ++i) {
-        my9373_spi_write16(cfg_burst[i]);
+    for (uint8_t chip = 0U; chip < MY9373_CHIPS_PER_ROW; ++chip) {
+        my9373_spi_write16(MY9373_CFG_WORD0);
+        my9373_spi_write16(MY9373_CFG_WORD1);
     }
     my9373_spi_wait_idle();
     palSetLine(ZOOM65_RGB_LE_PIN);
     my9373_short_delay(2U);
     palClearLine(ZOOM65_RGB_LE_PIN);
 
-    /* 2. Send all 5 rows of grayscale data (48 uint16_t per row, Chip 2 -> Chip 1 -> Chip 0 backwards) */
-    uint16_t row_buf[MY9373_WORDS_PER_ROW];
+    /* 2. Stream all 5 rows directly backwards (Chip 2 -> Chip 1 -> Chip 0, 0 bytes stack) */
     for (uint8_t row = 0U; row < MY9373_ROWS; ++row) {
-        my9373_serialize_row_spi(fb, row, row_buf);
-
         palClearLine(ZOOM65_RGB_LE_PIN);
-        for (uint8_t i = 0U; i < MY9373_WORDS_PER_ROW; ++i) {
-            my9373_spi_write16(row_buf[i]);
+        if (fb == NULL) {
+            for (uint8_t i = 0U; i < MY9373_WORDS_PER_ROW; ++i) {
+                my9373_spi_write16(0U);
+            }
+        } else {
+            const uint16_t *line = fb->words[row];
+            for (int i = 47; i >= 32; --i) {
+                my9373_spi_write16(line[i]);
+            }
+            for (int i = 31; i >= 16; --i) {
+                my9373_spi_write16(line[i]);
+            }
+            for (int i = 15; i >= 0; --i) {
+                my9373_spi_write16(line[i]);
+            }
         }
         my9373_spi_wait_idle();
         palSetLine(ZOOM65_RGB_LE_PIN);
@@ -264,10 +275,8 @@ static void my9373_power_on_sequence(void) {
     pwmEnableChannel(&PWMD1, 0U, MY9373_GCLK_DUTY_50);
 
     /* Synchronously clock {0x003A, 0x923F} x 3 + all-zero grayscale frame + 5-clock global latch
-     * BEFORE starting GPTD3 row scanning, eliminating any power-on random-SRAM flash. */
-    my9373_framebuffer_t zero_fb;
-    my9373_fb_clear(&zero_fb);
-    my9373_shift_frame_spi(&zero_fb);
+     * BEFORE starting GPTD3 row scanning (0 bytes stack allocation — eliminates 480 B zero_fb!). */
+    my9373_shift_frame_spi(NULL);
     my9373_global_latch(false);
 
     /* Start 15.625 kHz 5-row dynamic scan timer on GPTD3 (TMR3) */
@@ -354,11 +363,8 @@ static void my9373_set_color(int index, uint8_t r, uint8_t g, uint8_t b) {
     s_rgb_cache[idx][1] = g;
     s_rgb_cache[idx][2] = b;
 
-    my9373_rc_t rc;
-    if (my9373_led_to_rc(idx, &rc)) {
-        my9373_fb_set_rc(&s_fb, rc.row, rc.col, r, g, b, s_battery_mode);
-        s_fb_dirty = true;
-    }
+    my9373_fb_set_led(&s_fb, idx, r, g, b, s_battery_mode);
+    s_fb_dirty = true;
 }
 
 static void my9373_set_color_all(uint8_t r, uint8_t g, uint8_t b) {
@@ -395,12 +401,9 @@ void my9373_set_battery_mode(bool on_battery) {
     s_battery_mode = on_battery;
     my9373_fb_clear(&s_fb);
     for (uint8_t i = 0U; i < MY9373_LED_COUNT; ++i) {
-        my9373_rc_t rc;
-        if (my9373_led_to_rc(i, &rc)) {
-            my9373_fb_set_rc(&s_fb, rc.row, rc.col,
-                             s_rgb_cache[i][0], s_rgb_cache[i][1], s_rgb_cache[i][2],
-                             s_battery_mode);
-        }
+        my9373_fb_set_led(&s_fb, i,
+                          s_rgb_cache[i][0], s_rgb_cache[i][1], s_rgb_cache[i][2],
+                          s_battery_mode);
     }
     s_fb_dirty = true;
 }

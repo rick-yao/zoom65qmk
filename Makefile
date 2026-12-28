@@ -29,21 +29,36 @@ build: sync
 test:
 	mkdir -p "$(ROOT_DIR)/tests/bin"
 	SDK=$$(xcrun --show-sdk-path); \
-	clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -isysroot "$$SDK" \
-		-I"$(KB_SRC)" \
+	CFLAGS="-std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -isysroot $$SDK"; \
+	clang $$CFLAGS -I"$(KB_SRC)" \
 		"$(ROOT_DIR)/tests/test_bt_protocol.c" "$(KB_SRC)/bt_protocol.c" \
 		-o "$(ROOT_DIR)/tests/bin/test_bt_protocol" && \
 	"$(ROOT_DIR)/tests/bin/test_bt_protocol" && \
-	clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -isysroot "$$SDK" \
-		-I"$(KB_SRC)" \
+	clang $$CFLAGS -I"$(KB_SRC)" \
 		"$(ROOT_DIR)/tests/test_my9373.c" "$(KB_SRC)/my9373_protocol.c" \
 		-o "$(ROOT_DIR)/tests/bin/test_my9373" && \
 	"$(ROOT_DIR)/tests/bin/test_my9373" && \
-	clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -isysroot "$$SDK" \
-		-I"$(KB_SRC)" -DZOOM65_HOST_TEST \
+	clang $$CFLAGS -I"$(KB_SRC)" -DZOOM65_HOST_TEST \
 		"$(ROOT_DIR)/tests/test_battery.c" "$(KB_SRC)/battery.c" \
 		-o "$(ROOT_DIR)/tests/bin/test_battery" && \
-	"$(ROOT_DIR)/tests/bin/test_battery"
+	"$(ROOT_DIR)/tests/bin/test_battery" && \
+	clang $$CFLAGS -I"$(ROOT_DIR)/tests/mocks" -I"$(KB_SRC)" \
+		"$(ROOT_DIR)/tests/test_bt_uart.c" "$(KB_SRC)/bt_uart.c" "$(KB_SRC)/bt_protocol.c" "$(ROOT_DIR)/tests/mocks/mock_env.c" \
+		-o "$(ROOT_DIR)/tests/bin/test_bt_uart" && \
+	"$(ROOT_DIR)/tests/bin/test_bt_uart" && \
+	clang $$CFLAGS -I"$(ROOT_DIR)/tests/mocks" -I"$(KB_SRC)" -include "$(KB_SRC)/config.h" \
+		"$(ROOT_DIR)/tests/test_battery_runtime.c" "$(KB_SRC)/battery.c" "$(ROOT_DIR)/tests/mocks/mock_env.c" \
+		-o "$(ROOT_DIR)/tests/bin/test_battery_runtime" && \
+	"$(ROOT_DIR)/tests/bin/test_battery_runtime" && \
+	clang $$CFLAGS -I"$(ROOT_DIR)/tests/mocks" -I"$(KB_SRC)" \
+		"$(ROOT_DIR)/tests/test_my9373_rgb.c" "$(KB_SRC)/my9373_rgb.c" "$(KB_SRC)/my9373_protocol.c" "$(ROOT_DIR)/tests/mocks/mock_env.c" \
+		-o "$(ROOT_DIR)/tests/bin/test_my9373_rgb" && \
+	"$(ROOT_DIR)/tests/bin/test_my9373_rgb" && \
+	clang $$CFLAGS -DRGB_MATRIX_ENABLE -I"$(ROOT_DIR)/tests/mocks" -I"$(KB_SRC)" -include "$(KB_SRC)/config.h" \
+		"$(ROOT_DIR)/tests/test_zoom65_logic.c" "$(KB_SRC)/zoom65_v2_wireless.c" "$(KB_SRC)/bt_uart.c" "$(KB_SRC)/bt_protocol.c" \
+		"$(KB_SRC)/battery.c" "$(KB_SRC)/my9373_rgb.c" "$(KB_SRC)/my9373_protocol.c" "$(ROOT_DIR)/tests/mocks/mock_env.c" \
+		-o "$(ROOT_DIR)/tests/bin/test_zoom65_logic" && \
+	"$(ROOT_DIR)/tests/bin/test_zoom65_logic"
 
 verify:
 	@MAP_ARG=""; \

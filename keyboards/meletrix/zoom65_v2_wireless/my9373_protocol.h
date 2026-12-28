@@ -32,6 +32,13 @@ typedef struct {
     uint8_t col;
 } my9373_rc_t;
 
+typedef struct {
+    uint8_t row;
+    uint8_t g_idx;
+    uint8_t r_idx;
+    uint8_t b_idx;
+} my9373_led_slot_t;
+
 /* Zero the entire 5x48-word MY9373 framebuffer. */
 void my9373_fb_clear(my9373_framebuffer_t *fb);
 
@@ -46,6 +53,10 @@ void my9373_fb_clear(my9373_framebuffer_t *fb);
 void my9373_fb_set_rc(my9373_framebuffer_t *fb, uint8_t row, uint8_t col,
                       uint8_t r, uint8_t g, uint8_t b, bool battery_mode);
 
+/* O(1) branchless fast path using precomputed LED->(row, g, r, b) slot LUT & division-free scaling. */
+void my9373_fb_set_led(my9373_framebuffer_t *fb, uint8_t led_index,
+                       uint8_t r, uint8_t g, uint8_t b, bool battery_mode);
+
 /* Serialize one row (48 uint16_t) in exact SPI1 transmission order (@0x0800b868..0x0800b882):
  *   Chip 2 backwards: words[47] down to words[32] (16 words)
  *   Chip 1 backwards: words[31] down to words[16] (16 words)
@@ -59,6 +70,7 @@ void my9373_build_config_burst(uint16_t out[6]);
 /* Map sequential LED index (0..MY9373_LED_COUNT-1) to (row, col) matching stock LED map @0x08016463.
  * Returns false if led_index >= MY9373_LED_COUNT or out is NULL. */
 bool my9373_led_to_rc(uint8_t led_index, my9373_rc_t *out);
+bool my9373_led_to_slot(uint8_t led_index, my9373_led_slot_t *out);
 
 #ifdef __cplusplus
 }

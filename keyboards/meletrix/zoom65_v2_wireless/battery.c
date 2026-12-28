@@ -33,10 +33,10 @@
 #    endif
 #endif /* ZOOM65_HOST_TEST */
 
-#define BATTERY_ADC_SAMPLES       10U
-#define BATTERY_ADC_INTERVAL_MS   1000U
-#define BATTERY_CHRG_INTERVAL_MS  10U
-#define BATTERY_CHRG_DEBOUNCE_CNT 32U
+#define BATTERY_ADC_SAMPLES          10U
+#define BATTERY_ADC_STEP_INTERVAL_MS 100U /* 1 sample every 100 ms = 10-sample avg every 1.0 s (zero burst stall) */
+#define BATTERY_CHRG_INTERVAL_MS     10U
+#define BATTERY_CHRG_DEBOUNCE_CNT    32U
 
 static uint16_t cached_mv         = 0;
 static uint8_t  cached_level_10   = 0;
@@ -44,8 +44,10 @@ static bool     chrg_debounced    = false;
 static uint8_t  chrg_debounce_cnt = 0;
 
 #ifndef ZOOM65_HOST_TEST
-static uint32_t adc_timer  = 0;
-static uint32_t chrg_timer = 0;
+static uint32_t adc_timer      = 0;
+static uint32_t chrg_timer     = 0;
+static uint32_t adc_accum_sum  = 0;
+static uint8_t  adc_accum_cnt  = 0;
 #endif
 
 uint16_t battery_adc_to_mv(uint16_t adc_raw) {
@@ -96,7 +98,16 @@ static void battery_update_chrg_debounce(bool raw_charging) {
 }
 
 #ifndef ZOOM65_HOST_TEST
-static uint16_t battery_sample_adc_12bit(void) {
+static void battery_publish_accum(uint32_t sum) {
+    uint32_t scaled = ((sum << ZOOM65_ADC_TO_12BIT_SHIFT) + (BATTERY_ADC_SAMPLES / 2U)) / BATTERY_ADC_SAMPLES;
+    if (scaled > 4095U) {
+        scaled = 4095U;
+    }
+    cached_mv       = battery_adc_to_mv((uint16_t)scaled);
+    cached_level_10 = battery_mv_to_level_10(cached_mv);
+}
+
+static void battery_sample_burst_init(void) {
     adc_mux mux = pinToMux(ZOOM65_BAT_ADC_PIN);
     /* Discard 1 dummy conversion so ADC1 stabilizes after power-up on the 6:1 divider */
     (void)adc_read(mux);
@@ -108,17 +119,19 @@ static uint16_t battery_sample_adc_12bit(void) {
             sum += (uint32_t)sample;
         }
     }
-    uint32_t scaled = ((sum << ZOOM65_ADC_TO_12BIT_SHIFT) + (BATTERY_ADC_SAMPLES / 2U)) / BATTERY_ADC_SAMPLES;
-    if (scaled > 4095U) {
-        scaled = 4095U;
-    }
-    return (uint16_t)scaled;
+    battery_publish_accum(sum);
 }
 
-static void battery_sample_now(void) {
-    uint16_t adc_12bit = battery_sample_adc_12bit();
-    cached_mv          = battery_adc_to_mv(adc_12bit);
-    cached_level_10    = battery_mv_to_level_10(cached_mv);
+static void battery_sample_step(void) {
+    int16_t sample = adc_read(pinToMux(ZOOM65_BAT_ADC_PIN));
+    if (sample > 0) {
+        adc_accum_sum += (uint32_t)sample;
+    }
+    if (++adc_accum_cnt >= BATTERY_ADC_SAMPLES) {
+        battery_publish_accum(adc_accum_sum);
+        adc_accum_sum = 0U;
+        adc_accum_cnt = 0U;
+    }
 }
 #endif /* ZOOM65_HOST_TEST */
 
@@ -129,6 +142,9 @@ void battery_init(void) {
     chrg_debounce_cnt = 0;
 
 #ifndef ZOOM65_HOST_TEST
+    adc_accum_sum = 0;
+    adc_accum_cnt = 0;
+
     /* Configure PA9 (VBUS), PA0 (CHRG#), and PC3 (ADC1_IN13) under system lock to avoid
      * GPIOA/GPIOC CFGLR/CFGHR RMW races with any active ISR. */
     osalSysLock();
@@ -137,9 +153,9 @@ void battery_init(void) {
     palSetLineMode(ZOOM65_BAT_ADC_PIN, PAL_MODE_INPUT_ANALOG);
     osalSysUnlock();
 
-    /* Initial CHRG# state and initial 10-sample ADC reading */
+    /* Initial CHRG# state and initial 10-sample ADC reading at boot */
     chrg_debounced = (gpio_read_pin(ZOOM65_CHRG_PIN) == 0);
-    battery_sample_now();
+    battery_sample_burst_init();
 
     uint32_t now = timer_read32();
     adc_timer    = now;
@@ -155,9 +171,9 @@ void battery_task(void) {
         battery_update_chrg_debounce(raw_charging);
     }
 
-    if (timer_elapsed32(adc_timer) >= BATTERY_ADC_INTERVAL_MS) {
+    if (timer_elapsed32(adc_timer) >= BATTERY_ADC_STEP_INTERVAL_MS) {
         adc_timer = timer_read32();
-        battery_sample_now();
+        battery_sample_step();
     }
 #else
     (void)battery_update_chrg_debounce;
