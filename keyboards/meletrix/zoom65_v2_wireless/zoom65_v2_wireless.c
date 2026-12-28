@@ -6,23 +6,31 @@
 #include "battery.h"
 #include "connection.h"
 #include "my9373_rgb.h"
+#include "usb_main.h"
 #include "usb_util.h"
 #include "wait.h"
 
 #define BT_PAIR_HOLD_MS     3000U
 #define BAT_LOW_CUTOFF_MV   3500U
 #define BAT_LOW_RECOVER_MV  3600U
+#define USB_REMOTE_WAKE_BIT 2U
 
-static uint8_t  bt_hold_channel    = 0;
-static uint16_t bt_hold_timer      = 0;
-static bool     bt_pair_triggered  = false;
-static bool     bat_check_active   = false;
-static bool     prev_usb_enumerated = false;
-static bool     low_bat_rgb_cutoff = false;
-static bool     bt_sleep_rgb_off   = false;
-static uint8_t  lamp_test_stage    = 0; /* 0=off, 1=White, 2=Red, 3=Green, 4=Blue */
-static bool     lamp_test_restore_off = false;
-static uint16_t active_os_keycode  = KC_NO;
+static uint8_t  bt_hold_channel       = 0;
+static uint16_t bt_hold_timer         = 0;
+static bool     bt_pair_triggered     = false;
+static bool     bat_check_active      = false;
+static bool     prev_usb_enumerated   = false;
+static bool     low_bat_rgb_cutoff    = false;
+static bool     bt_sleep_rgb_off      = false;
+static uint8_t  lamp_test_stage       = 0; /* 0=off, 1=White, 2=Red, 3=Green, 4=Blue */
+static bool     indicator_temp_rgb_on = false;
+static uint16_t active_os_keycode     = KC_NO;
+
+static bool zoom65_is_usb_pc_asleep(void) {
+    return battery_is_usb_present() &&
+           (USB_DRIVER.state == USB_SUSPENDED) &&
+           (connection_get_host() != CONNECTION_HOST_BLUETOOTH);
+}
 
 static bool zoom65_is_mac_mode(void) {
     return keymap_config.swap_lalt_lgui;
@@ -65,7 +73,8 @@ void housekeeping_task_kb(void) {
 
     /* Track runtime USB hot-plug/unplug transitions */
     if (prev_usb_enumerated && !usb_enumerated) {
-        /* USB unplugged: return from manual USB lock to AUTO and reconnect BT */
+        /* USB unplugged: clear USB key state, return from manual USB lock to AUTO, reconnect BT */
+        clear_keyboard();
         if (connection_get_host_raw() == CONNECTION_HOST_USB) {
             connection_set_host_noeeprom(CONNECTION_HOST_AUTO);
         }
@@ -87,8 +96,23 @@ void housekeeping_task_kb(void) {
     }
 
 #ifdef RGB_MATRIX_ENABLE
+    /* Allow Lamp Test, Battery Check (Fn+B), and BT Pairing blink to light up cleanly
+     * even when the user has turned off normal RGB backlighting (RM_TOGG off). */
+    bool indicator_active = (lamp_test_stage != 0U) || bat_check_active || (bt_uart_get_state() == BT_STATE_PAIRING);
+    bool usb_pc_asleep    = zoom65_is_usb_pc_asleep();
+
+    if (indicator_active && !low_bat_rgb_cutoff && !bt_sleep_rgb_off && !usb_pc_asleep) {
+        if (!rgb_matrix_is_enabled()) {
+            indicator_temp_rgb_on = true;
+            rgb_matrix_enable_noeeprom();
+        }
+    } else if (!indicator_active && indicator_temp_rgb_on) {
+        indicator_temp_rgb_on = false;
+        rgb_matrix_disable_noeeprom();
+    }
+
     /* Gate PB2 RGB power rail + TMR1/TMR3 scan timers to eliminate idle drain */
-    bool need_rgb_power = (rgb_matrix_is_enabled() || lamp_test_stage != 0U) && !low_bat_rgb_cutoff && !bt_sleep_rgb_off;
+    bool need_rgb_power = rgb_matrix_is_enabled() && !low_bat_rgb_cutoff && !bt_sleep_rgb_off && !usb_pc_asleep;
     my9373_set_power(need_rgb_power);
 #endif
 
@@ -97,6 +121,7 @@ void housekeeping_task_kb(void) {
         if (timer_elapsed(bt_hold_timer) >= BT_PAIR_HOLD_MS) {
             bt_pair_triggered = true;
             bt_sleep_rgb_off  = false;
+            clear_keyboard();
             connection_set_host_noeeprom(CONNECTION_HOST_BLUETOOTH);
             bt_uart_start_pairing(bt_hold_channel);
         }
@@ -137,12 +162,32 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
         return false;
     }
 
-    /* Any keypress after KC_BT_SLEEP wakes RGB if it was only suppressed by sleep */
-    if (record->event.pressed && bt_sleep_rgb_off && keycode != KC_BT_SLEEP) {
-        bt_sleep_rgb_off = false;
+    /* Wake sleeping USB host via Remote Wakeup when plugged in and suspended */
+    if (record->event.pressed && zoom65_is_usb_pc_asleep()) {
+        if (USB_DRIVER.status & USB_REMOTE_WAKE_BIT) {
+            usbWakeupHost(&USB_DRIVER);
+        }
+    }
+
+    /* Any keypress after KC_BT_SLEEP wakes both RGB and the Bluetooth module */
+    if (record->event.pressed && keycode != KC_BT_SLEEP) {
+        if (bt_sleep_rgb_off) {
+            bt_sleep_rgb_off = false;
+        }
+        if (bt_uart_get_state() == BT_STATE_SLEEP && !usb_connected_state() &&
+            keycode != KC_BT_HOST1 && keycode != KC_BT_HOST2 && keycode != KC_BT_HOST3) {
+            bt_uart_select_and_connect(bt_uart_get_channel());
+        }
     }
 
     switch (keycode) {
+        case RM_TOGG:
+            /* If user explicitly toggles RGB while an indicator temporarily enabled it,
+             * relinquish temporary override so user's toggle takes full control. */
+            if (record->event.pressed && indicator_temp_rgb_on) {
+                indicator_temp_rgb_on = false;
+            }
+            return true;
         case KC_ZOOM_MCTL:
         case KC_ZOOM_TASK:
         case KC_ZOOM_LPAD:
@@ -177,17 +222,7 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
             return false;
         case KC_LAMP_TEST:
             if (record->event.pressed) {
-                uint8_t next = (uint8_t)((lamp_test_stage + 1U) % 5U);
-#ifdef RGB_MATRIX_ENABLE
-                if (lamp_test_stage == 0U && !rgb_matrix_is_enabled()) {
-                    lamp_test_restore_off = true;
-                    rgb_matrix_enable_noeeprom();
-                } else if (next == 0U && lamp_test_restore_off) {
-                    lamp_test_restore_off = false;
-                    rgb_matrix_disable_noeeprom();
-                }
-#endif
-                lamp_test_stage = next;
+                lamp_test_stage = (uint8_t)((lamp_test_stage + 1U) % 5U);
             }
             return false;
         case KC_BT_HOST1:
@@ -200,6 +235,7 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
                 bt_pair_triggered = false;
             } else {
                 if (bt_hold_channel == ch && !bt_pair_triggered) {
+                    clear_keyboard();
                     connection_set_host_noeeprom(CONNECTION_HOST_BLUETOOTH);
                     bt_uart_select_and_connect(ch);
                 }
@@ -210,8 +246,9 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
         }
         case KC_OUT_USB:
             if (record->event.pressed) {
+                clear_keyboard();
                 /* Only lock to USB if actually enumerated with a host; otherwise stay AUTO
-                 * so pressing Fn+Q on battery or a wall charger never drops keystrokes. */
+                 * so pressing Fn+Space on battery or a wall charger never drops keystrokes. */
                 connection_set_host_noeeprom(usb_connected_state() ? CONNECTION_HOST_USB : CONNECTION_HOST_AUTO);
             }
             return false;
@@ -257,6 +294,11 @@ bool rgb_matrix_indicators_kb(void) {
         uint8_t b = (lamp_test_stage == 1U || lamp_test_stage == 4U) ? 255U : 0U;
         rgb_matrix_set_color_all(r, g, b);
         return false;
+    }
+
+    /* If RGB backlight was temporarily turned on solely for an indicator, keep background black */
+    if (indicator_temp_rgb_on) {
+        rgb_matrix_set_color_all(0, 0, 0);
     }
 
     /* Caps Lock indicator on Caps Lock key (LED index 31 -> Row 2, Col 0) */

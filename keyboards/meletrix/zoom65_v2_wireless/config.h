@@ -11,6 +11,17 @@
 #define WEAR_LEVELING_BACKING_SIZE 8192
 #define WEAR_LEVELING_LOGICAL_SIZE 4096
 
+/* Wireless/battery critical: QMK auto-defines NO_USB_STARTUP_CHECK with BLUETOOTH_ENABLE=yes
+ * so protocol_pre_task() never blocks in while(USB_DRIVER.state == USB_SUSPENDED).
+ * USB PC-sleep RGB dimming and remote wakeup are handled directly in zoom65_v2_wireless.c. */
+#ifndef NO_USB_STARTUP_CHECK
+#    define NO_USB_STARTUP_CHECK
+#endif
+
+/* Enable full N-Key Rollover (NKRO) by default on USB wired mode.
+ * (Automatically falls back to 6KRO in BIOS/Boot Protocol and in Bluetooth mode.) */
+#define NKRO_DEFAULT_ON true
+
 /* Support 6 dynamic keymap layers matching stock firmware */
 #define DYNAMIC_KEYMAP_LAYER_COUNT 6
 
@@ -47,7 +58,6 @@
 #    define RGB_MATRIX_LED_COUNT 71
 #    define RGB_MATRIX_MAXIMUM_BRIGHTNESS 200
 #    define RGB_MATRIX_DEFAULT_VAL 128
-#    define RGB_MATRIX_SLEEP
 #    define RGB_MATRIX_FRAMEBUFFER_EFFECTS
 #    define RGB_MATRIX_KEYPRESSES
 #    define ENABLE_RGB_MATRIX_ALPHAS_MODS

@@ -299,6 +299,7 @@ void my9373_set_power(bool on) {
         gptStop(&GPTD3);
         pwmDisableChannel(&PWMD1, 0U);
         pwmStop(&PWMD1);
+        SPI1->CTRL1 &= ~SPI_CTRL1_SPIEN;
 
         osalSysLock();
         s_frame_pending = false;
