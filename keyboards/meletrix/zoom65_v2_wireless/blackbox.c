@@ -161,7 +161,7 @@ void blackbox_clear_ram(void) {
 }
 
 /* ============================================================================
- * Bare-metal AT32F415 Flash Sector 120 (0x0803C000) Persistence
+ * Bare-metal AT32F415RB Flash Sector 108 (0x0801B000, 1 KB) Persistence
  * Works safely both in normal runtime AND inside HardFault with IRQs disabled!
  * ============================================================================ */
 
@@ -179,8 +179,8 @@ static void at32_bb_flash_wait(void) {
 }
 
 static bool at32_bb_flash_erase_sector(void) {
-    /* Hard safety guard: NEVER erase anything outside sector 120 (0x0803C000) */
-    _Static_assert(BLACKBOX_FLASH_ADDR == 0x0803C000U, "Blackbox sector address mismatch");
+    /* Hard safety guard: NEVER erase anything outside sector 108 (0x0801B000) */
+    _Static_assert(BLACKBOX_FLASH_ADDR == 0x0801B000U, "Blackbox sector address mismatch");
 
     at32_bb_flash_wait();
     FLASH->UNLOCK = FLASH_KEY1;

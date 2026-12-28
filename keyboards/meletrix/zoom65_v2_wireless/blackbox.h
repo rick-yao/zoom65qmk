@@ -16,17 +16,17 @@ extern "C" {
  *
  * Plan A: 1 KB .noinit SRAM ring buffer (0x20007C00..0x20007FFF), survives soft
  *         resets / HardFaults with zero Flash wear and ~140 ns write overhead.
- * Plan B: Dedicated 2 KB internal Flash crash sector (0x0803C000..0x0803C7FF,
- *         sector 120), 120 KB above 0x0801E400 UID block and 8 KB below EFL
- *         EEPROM (0x0803E000). Written ONLY on fault/panic or explicit snapshot.
+ * Plan B: Dedicated 1 KB internal Flash crash sector (0x0801B000..0x0801B3FF,
+ *         sector 108), safely below EFL EEPROM (0x0801B800..0x0801D7FF) and
+ *         factory UID block (0x0801E400). Written ONLY on fault/panic or snapshot.
  * ============================================================================ */
 
 #define BLACKBOX_MAGIC            0x5A363542U /* "Z65B" */
 #define BLACKBOX_VERSION          1U
 #define BLACKBOX_MAX_ENTRIES      120U
 #define BLACKBOX_STORE_SIZE       1024U
-#define BLACKBOX_FLASH_ADDR       0x0803C000U /* Sector 120 (2 KB) */
-#define BLACKBOX_FLASH_SECTOR_SZ  2048U
+#define BLACKBOX_FLASH_ADDR       0x0801B000U /* Sector 108 (1 KB, strictly below EEPROM & UID) */
+#define BLACKBOX_FLASH_SECTOR_SZ  1024U
 
 /* Vendor Raw HID protocol over existing VIA/Vial endpoint (zero extra USB endpoints!) */
 #define BLACKBOX_HID_CMD          0xFBU
@@ -118,10 +118,10 @@ void blackbox_log(blackbox_event_id_t event_id, uint8_t arg0, uint16_t arg1);
 /* Record a fatal fault (Cortex-M4 exception frame + fault regs) and persist immediately to Flash. */
 void blackbox_record_fault_and_save(blackbox_fault_t fault_type, const uint32_t *stacked_frame, uint32_t fault_sp);
 
-/* Persist current SRAM blackbox snapshot to dedicated Flash sector 0x0803C000. */
+/* Persist current SRAM blackbox snapshot to dedicated Flash sector 0x0801B000. */
 bool blackbox_save_to_flash(void);
 
-/* Erase dedicated Flash crash sector 0x0803C000. */
+/* Erase dedicated Flash crash sector 0x0801B000. */
 bool blackbox_erase_flash(void);
 
 /* Clear SRAM ring buffer entries (preserves boot_count). */

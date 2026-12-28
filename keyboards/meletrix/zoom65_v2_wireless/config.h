@@ -3,11 +3,10 @@
 
 #pragma once
 
-/* Wear-leveling EEPROM in top 8 KB of 256 KB internal Flash (0x0803E000..0x0803FFFF)
- * Leaves 0x0801E000..0x0801FFFF (factory UID license block) 100% untouched!
- * Pin FIRST_SECTOR=124 (124 * 2 KB = 0x3E000) so backing_store_init() halts instead of
- * ever touching < 0x0803E000 even if FLASHSIZE_BASE were misread. */
-#define WEAR_LEVELING_EFL_FIRST_SECTOR 124
+/* Wear-leveling EEPROM in 8 KB empty gap of 128 KB AT32F415RB internal Flash:
+ * Sectors 110..117 (110 * 1 KB = 0x1B800 -> 0x0801B800..0x0801D7FF, 4 KB logical).
+ * Leaves 0x0801E400..0x0801FFFF (factory UID license block & stock VIA area) 100% untouched! */
+#define WEAR_LEVELING_EFL_FIRST_SECTOR 110
 #define WEAR_LEVELING_BACKING_SIZE 8192
 #define WEAR_LEVELING_LOGICAL_SIZE 4096
 

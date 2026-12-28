@@ -4,7 +4,7 @@ Zoom65 V2 Wireless RGB Blackbox Flight Recorder & Crash Dump Decoder.
 
 Decodes 1,024-byte blackbox dumps captured either:
   - Live over USB Raw HID via tools/zoom65_blackbox_hid (0xFB)
-  - Offline via DFU: dfu-util -d 2e3c:df11 -a 0 -s 0x0803C000:0x400 -U crash.bin
+  - Offline via DFU: dfu-util -d 2e3c:df11 -a 0 -s 0x0801B000:0x400 -U crash.bin
 
 Optionally symbolizes fault_pc / fault_lr against build/meletrix_zoom65_v2_wireless_vial.elf
 using arm-none-eabi-addr2line.
@@ -55,7 +55,7 @@ EVENT_NAMES = {
 
 BT_STATES = {0: "IDLE", 1: "PAIRING", 2: "CONNECTED", 3: "DISCONNECTED", 4: "SLEEP"}
 BT_CMDS = {1: "CONNECT", 2: "PAIR", 3: "DISCONN", 4: "DEEPSLEEP", 5: "WAKE", 6: "REINIT"}
-USB_STATES = {0: "STOP", 1: "READY", 2: "SELECTED", 3: "ACTIVE", 4: "SUSPENDED"}
+USB_STATES = {0: "UNINIT", 1: "STOP", 2: "READY", 3: "SELECTED", 4: "ACTIVE", 5: "SUSPENDED"}
 HOSTS = {0: "AUTO", 1: "NONE", 2: "USB", 3: "BLUETOOTH", 4: "2.4G"}
 
 

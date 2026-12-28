@@ -1,9 +1,9 @@
-# Custom linker script capping flash0 at 120 KB (0x08000000..0x0801DFFF)
-# to strictly protect factory UID license area at 0x0801E400.
+# Custom linker script capping flash0 at 108 KB (0x08000000..0x0801AFFF)
+# to strictly protect Blackbox (0x0801B000), EEPROM (0x0801B800), and UID (0x0801E400).
 MCU_LDSCRIPT = AT32F415xC_ZOOM65V2
 USE_CHIBIOS_CONTRIB = yes
 
-# Emulated EEPROM in top 8 KB of 256 KB internal Flash (0x0803E000..0x0803FFFF)
+# Emulated EEPROM in 8 KB of 128 KB internal Flash (sectors 110..117, 0x0801B800..0x0801D7FF)
 EEPROM_DRIVER = wear_leveling
 WEAR_LEVELING_DRIVER = embedded_flash
 

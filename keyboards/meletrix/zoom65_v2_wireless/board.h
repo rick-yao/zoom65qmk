@@ -9,6 +9,7 @@
 
 #include_next <board.h>
 
-// Actual MCU on Zoom65 V2 Wireless RGB PCB is AT32F415RCT7-7 (LQFP64, 256KB Flash, 32KB SRAM)
+// Actual MCU on Zoom65 V2 Wireless RGB PCB is AT32F415RBT7 (LQFP64, 128KB Flash 1KB sectors, 32KB SRAM)
+// Verified live via AT32 ROM DFU descriptor: "@Internal Flash /0x08000000/ 128*1Kg"
 #undef AT32F415KB
-#define AT32F415RC
+#define AT32F415RB

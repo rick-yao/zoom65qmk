@@ -6,8 +6,8 @@
 > [!CAUTION]
 > **极其关键的防变砖 / 保留回滚能力警告（反汇编新发现）**：
 > 官方固件在启动时（`@0x08008180..0x080081b0`）会调用位于 **`0x0801E400`**（约 121 KB 处，超出官方 `.hex` 范围）的**出厂芯片 UID 授权校验段**，校验失败会强制无限重启进 DFU！
-> - **进入 DFU 后第一件事**：必须先用 `dfu-util` 将整片 **256 KB Flash（`0x08000000..0x0803FFFF`）完整 dump 备份**（固件未开读保护 `RDP=0`）。
-> - **绝对不要做 Full Chip Erase（整片擦除）**！自写 QMK 固件及模拟 EEPROM 请避开 `0x0801E000..0x0801FFFF` 区域（例如代码控制在 `0x08000000..0x0801DFFF`，EEPROM 放 `0x0803C000..0x0803FFFF`），这样随时刷回官方 `.hex` 都能 100% 无损恢复原厂状态。
+> - **进入 DFU 后第一件事**：必须先用 `dfu-util` 将整片 **128 KB Flash（`0x08000000..0x0801FFFF`，实测 DFU 报告 `128*1Kg`）完整 dump 备份**（固件未开读保护 `RDP=0`）。
+> - **绝对不要做 Full Chip Erase（整片擦除）**！自写 QMK 固件及模拟 EEPROM 请严格避开 `0x0801E400..0x0801FFFF` 区域（固件限制在 `0x08000000..0x0801AFFF`，黑匣子放 `0x0801B000`，EEPROM 放 `0x0801B800..0x0801D7FF`），这样随时刷回原厂备份都能 100% 无损恢复原厂状态。
 
 ---
 
@@ -15,7 +15,7 @@
 
 ```mermaid
 flowchart LR
-    MCU["主控: AT32F415RCT7-7\nARM Cortex-M4, LQFP64\n256KB Flash / 32KB SRAM\n外部晶振 HSE = 16 MHz"]
+    MCU["主控: AT32F415RBT7 (实测 128*1KB)\nARM Cortex-M4, LQFP64\n128KB Flash / 32KB SRAM\n外部晶振 HSE = 16 MHz"]
     USB["USB-C (PA11/PA12)\nVBUS 检测: PA9\nROM DFU @ 0x1FFFAC00"]
     MAT["5×15 物理矩阵\n(COL2ROW)"]
     ENC["旋钮编码器\nA/B: PC10/PC11\n按压: R2C12"]
@@ -39,7 +39,7 @@ flowchart LR
 
 | 项目 | 逆向确认值 | 反汇编依据 |
 | --- | --- | --- |
-| **主控 MCU** | **Artery `AT32F415RCT7-7`**（QMK 原生支持：`MCU = AT32F415`） | 字符串 `@0x080172c0` + `DFU.zip` |
+| **主控 MCU** | **Artery `AT32F415RBT7`**（实测 DFU 报告 `128*1Kg` = 128 KB Flash / 1 KB 扇区；原厂固件字符串标 `AT32F415RCT7-7`，同系 LQFP64 兼容，QMK 选 `MCU = AT32F415` + `#define AT32F415RB`） | 实机 DFU 描述符 + 字符串 `@0x080172c0` |
 | **外部晶振 (HSE / HEXT)** | **`16 MHz`**（⚠️ 极关键！QMK 默认 AT32F415 模板常为 8 MHz，必须改为 **16 MHz**，否则 USB 无法枚举） | `@0x08003650` 直通 HEXT 时 `SystemCoreClock = 0x00F42400 (16 MHz)` |
 | **有线/充电时钟配置** | `16 MHz × 9 (PLL) = 144 MHz`；APB1 = 72 MHz、APB2 = 72 MHz、Flash 4 WS、USB = `144 / 3 = 48 MHz` | `@0x080036e4` (`CRM->CFG |= 0x001D0000`) |
 | **纯电池低功耗时钟** | 当 `PA9 == 0`（无 USB）且 `PA0 == 1`（未充电）时，直通 `HEXT = 16 MHz`（关闭 PLL） | `@0x08003616..0x08003638` |
@@ -207,8 +207,8 @@ Row 4:  64 65 66 67 -- 69 -- 71 -- -- -- 75 76 77 78 79
 
 ## 7. 回家后的安全实操顺序（零风险）
 
-1. **先备份整片 256 KB Flash**（含 `0x0801E400` 出厂校验区）：
+1. **先备份整片 128 KB Flash**（含 `0x0801E400` 出厂校验区）：
    - 通过 VIA `0x0B`（或按住 `B` 键插线）进入 ROM DFU（`2E3C:DF11`）
-   - 在 macOS 运行：`dfu-util -d 2e3c:df11 -a 0 -s 0x08000000:0x40000 -U zoom65v2_full_256k_backup.bin`
-2. **第一版 QMK / Vial 固件验收**（有线 + 矩阵 + 旋钮 + Vial + 你现有的 6 层配置），只擦写前 ~96 KB，绝不碰 `0x0801E000`。
+   - 在 macOS 运行：`dfu-util -d 2e3c:df11 -a 0 -s 0x08000000:0x20000 -U zoom65v2_factory_128k.bin`
+2. **安全刷入开源 QMK / Vial 固件**（严格限制在 `0x08000000..0x0801AFFF` ≤ 108 KB，实测仅 ~58.8 KB，绝不碰 `0x0801E400..0x0801FFFF`）。
 3. **接入蓝牙 UART 驱动 + MY9373 RGB 矩阵驱动**，完整替代闭源原厂固件。

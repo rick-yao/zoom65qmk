@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
 Post-build binary & hardware safety verifier for Meletrix Zoom65 V2 Wireless RGB
-(AT32F415RCT7-7: 256 KB Flash @ 0x08000000, 32 KB SRAM @ 0x20000000, 16 MHz HSE).
+(AT32F415RBT7: 128 KB Flash @ 0x08000000 with 1 KB sectors, 32 KB SRAM @ 0x20000000, 16 MHz HSE).
 
 Verifies:
-  1. Binary size & Flash safety (strictly <= 120 KB = 0x1E000 to protect 0x0801E400 UID block)
+  1. Binary size & Flash safety (strictly <= 108 KB = 0x1B000 to protect Blackbox/EEPROM/0x0801E400 UID block)
   2. ARM Cortex-M4 vector table validity (MSP, Reset_Handler, TMR3/USART2/OTGFS1 IRQs)
-  3. ELF/Map memory section bounds (no overlap with 0x0801E000..0x0801FFFF, SRAM <= 32 KB)
+  3. ELF/Map memory section bounds (no overlap with 0x0801B000..0x0801FFFF, SRAM <= 32 KB)
   4. Compiled machine code clock & DFU verification in at32_clock_init / __early_init (PLLMULT=9, 16MHz->144MHz, ROM DFU 0x1FFFAC00)
   5. Required firmware, peripheral, and Vial symbols present in ELF (LTO-aware)
   6. keyboard.json and vial.json schema, VID/PID, matrix bounds, and LAYOUT consistency
@@ -27,10 +27,10 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 FLASH_BASE = 0x08000000
-FLASH_MAX_SAFE = 0x0801E000       # 120 KB cap: protects factory UID block at 0x0801E400
+FLASH_MAX_SAFE = 0x0801B000       # 108 KB cap: protects Blackbox (0x1B000), EEPROM (0x1B800), and UID (0x1E400)
 UID_PROTECT_START = 0x0801E000
 UID_PROTECT_END = 0x08020000      # 8 KB reserved window
-MAX_BIN_SIZE = FLASH_MAX_SAFE - FLASH_BASE  # 0x1E000 = 122,880 bytes
+MAX_BIN_SIZE = FLASH_MAX_SAFE - FLASH_BASE  # 0x1B000 = 110,592 bytes
 MIN_BIN_SIZE = 4096
 
 SRAM_BASE = 0x20000000
@@ -96,13 +96,13 @@ def check_binary_size(bin_path: Path) -> Tuple[bool, str]:
     if size > MAX_BIN_SIZE:
         return (
             False,
-            f"Binary size {size} (0x{size:X}) exceeds 0x{MAX_BIN_SIZE:X} (120 KB) "
-            f"— would encroach on 0x0801E400 factory UID block!",
+            f"Binary size {size} (0x{size:X}) exceeds 0x{MAX_BIN_SIZE:X} (108 KB) "
+            f"— would encroach on Blackbox/EEPROM/0x0801E400 factory UID block!",
         )
     headroom = MAX_BIN_SIZE - size
     return (
         True,
-        f"size={size} bytes (0x{size:X} / 0x{MAX_BIN_SIZE:X}, {headroom} bytes headroom before 0x0801E000)",
+        f"size={size} bytes (0x{size:X} / 0x{MAX_BIN_SIZE:X}, {headroom} bytes headroom before 0x0801B000)",
     )
 
 
@@ -215,7 +215,7 @@ def check_memory_sections(
         return False, "; ".join(errors)
     return (
         True,
-        f"Flash end=0x{flash_high:08X} (0x0801E000..0x0801FFFF untouched), "
+        f"Flash end=0x{flash_high:08X} (0x0801B000..0x0801FFFF untouched), "
         f"RAM used={ram_used} / {SRAM_SIZE} bytes ({ram_used * 100.0 / SRAM_SIZE:.1f}%)",
     )
 
@@ -536,7 +536,7 @@ def main() -> int:
         nm_error = str(exc)
 
     checks = [
-        ("1. Binary size & Flash safety (<= 120 KB)", lambda: check_binary_size(args.bin)),
+        ("1. Binary size & Flash safety (<= 108 KB)", lambda: check_binary_size(args.bin)),
         (
             "2. Cortex-M4 vector table & IRQs",
             lambda: (False, nm_error) if nm_error else check_vector_table(args.bin, syms),
