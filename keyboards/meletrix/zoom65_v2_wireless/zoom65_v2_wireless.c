@@ -12,6 +12,7 @@
 #include "wait.h"
 
 #define BT_PAIR_HOLD_MS     3000U
+#define DFU_HOLD_MS         3000U
 #define HOST_INDICATOR_MS   1500U
 #define BAT_LOW_CUTOFF_MV   3500U
 #define BAT_LOW_RECOVER_MV  3600U
@@ -20,6 +21,9 @@
 static uint8_t  bt_hold_channel       = 0;
 static uint16_t bt_hold_timer         = 0;
 static bool     bt_pair_triggered     = false;
+static bool     dfu_hold_active       = false;
+static uint16_t dfu_hold_timer        = 0;
+static bool     dfu_jump_triggered    = false;
 static bool     bat_check_active      = false;
 static bool     host_indicator_active = false;
 static uint32_t host_indicator_timer  = 0;
@@ -91,6 +95,8 @@ void keyboard_post_init_kb(void) {
     prev_usb_drv_state    = (uint8_t)USB_DRIVER.state;
     prev_rgb_power_req    = true;
     host_indicator_active = false;
+    dfu_hold_active       = false;
+    dfu_jump_triggered    = false;
 
     blackbox_log(BB_EVT_BOOT,
                  (uint8_t)(((battery_is_usb_present() ? 1U : 0U) << 1) | (prev_usb_enumerated ? 1U : 0U)),
@@ -190,6 +196,20 @@ void housekeeping_task_kb(void) {
             connection_set_host_noeeprom(CONNECTION_HOST_BLUETOOTH);
             blackbox_log(BB_EVT_HOST_SWITCH, (uint8_t)CONNECTION_HOST_BLUETOOTH, (uint16_t)connection_get_host());
             bt_uart_start_pairing(bt_hold_channel);
+        }
+    }
+
+    /* Handle 3-second long-press guard for KC_ZOOM_DFU (prevents accidental reboot on NKRO/chords) */
+    if (dfu_hold_active && !dfu_jump_triggered) {
+        if (timer_elapsed(dfu_hold_timer) >= DFU_HOLD_MS) {
+            dfu_jump_triggered = true;
+            dfu_hold_active    = false;
+            /* Refuse to enter USB ROM DFU when unplugged so keyboard can never lock out on battery */
+            bool usb_vbus = battery_is_usb_present();
+            blackbox_log(BB_EVT_DFU_JUMP, usb_vbus ? 1U : 0U, usb_vbus ? 1U : 0U);
+            if (usb_vbus) {
+                reset_keyboard();
+            }
         }
     }
 
@@ -340,12 +360,12 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
             return false;
         case KC_ZOOM_DFU:
             if (record->event.pressed) {
-                /* Refuse to enter USB ROM DFU when unplugged so keyboard can never lock out on battery */
-                bool usb_vbus = battery_is_usb_present();
-                blackbox_log(BB_EVT_DFU_JUMP, usb_vbus ? 1U : 0U, usb_vbus ? 1U : 0U);
-                if (usb_vbus) {
-                    reset_keyboard();
-                }
+                dfu_hold_active    = true;
+                dfu_hold_timer     = timer_read();
+                dfu_jump_triggered = false;
+            } else {
+                dfu_hold_active    = false;
+                dfu_jump_triggered = false;
             }
             return false;
         default:

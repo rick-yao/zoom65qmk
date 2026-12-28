@@ -377,17 +377,34 @@ static void test_bt_deep_sleep_and_any_key_wake(void) {
     assert(uart_tx_contains("AT+KEYBOARD=1\r\n"));
 }
 
-/* 10. KC_ZOOM_DFU USB-only guard & shutdown_kb(true) clean teardown */
+/* 10. KC_ZOOM_DFU 3-second hold guard, USB-only guard & shutdown_kb(true) clean teardown */
 static void test_dfu_usb_only_guard_and_shutdown(void) {
-    /* On battery (VBUS=0): KC_ZOOM_DFU MUST refuse to reboot into USB DFU */
-    boot_full_system(false, USB_SUSPENDED, 869, false);
+    /* On USB (VBUS=1): short tap (< 3000 ms) MUST NOT trigger DFU */
+    boot_full_system(true, USB_ACTIVE, 869, false);
     assert(!send_key(KC_ZOOM_DFU, true));
+    mock_advance_ms(2999);
+    housekeeping_task_kb();
+    assert(g_mock.reset_keyboard_count == 0U);
+    assert(!send_key(KC_ZOOM_DFU, false));
+    mock_advance_ms(1000);
+    housekeeping_task_kb();
     assert(g_mock.reset_keyboard_count == 0U);
 
-    /* On USB (VBUS=1): KC_ZOOM_DFU calls reset_keyboard() */
+    /* On battery (VBUS=0): even holding >= 3000 ms MUST refuse to reboot into USB DFU */
+    boot_full_system(false, USB_SUSPENDED, 869, false);
+    assert(!send_key(KC_ZOOM_DFU, true));
+    mock_advance_ms(3000);
+    housekeeping_task_kb();
+    assert(g_mock.reset_keyboard_count == 0U);
+    assert(!send_key(KC_ZOOM_DFU, false));
+
+    /* On USB (VBUS=1): holding >= 3000 ms triggers reset_keyboard() */
     g_mock.pin_level[A9] = 1U;
     assert(!send_key(KC_ZOOM_DFU, true));
+    mock_advance_ms(3000);
+    housekeeping_task_kb();
     assert(g_mock.reset_keyboard_count == 1U);
+    assert(!send_key(KC_ZOOM_DFU, false));
 
     /* shutdown_kb(true) cuts PB2 and disconnects USB cleanly */
     assert(shutdown_kb(true));
