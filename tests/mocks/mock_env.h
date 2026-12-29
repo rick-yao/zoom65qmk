@@ -28,6 +28,9 @@
 #ifndef BLUETOOTH_ENABLE
 #    define BLUETOOTH_ENABLE
 #endif
+#ifndef VIA_ENABLE
+#    define VIA_ENABLE
+#endif
 
 /* Pin encoding: port * 16 + pad */
 typedef uint8_t pin_t;
@@ -388,6 +391,9 @@ void           usbWakeupHost(USBDriver *usbp);
 host_driver_t *host_get_driver(void);
 led_t          host_keyboard_led_state(void);
 
+bool nvm_eeconfig_is_enabled(void);
+bool eeconfig_is_enabled(void);
+bool via_eeprom_is_valid(void);
 void eeconfig_read_keymap(keymap_config_t *cfg);
 void eeconfig_update_keymap(const keymap_config_t *cfg);
 void clear_keyboard(void);
@@ -497,6 +503,8 @@ typedef struct {
     uint32_t          raw_hid_send_count;
 
     /* QMK keyboard & RGB state */
+    bool     eeconfig_enabled;
+    bool     via_eeprom_valid;
     led_t    host_leds;
     uint32_t eeconfig_keymap_writes;
     uint32_t clear_keyboard_count;

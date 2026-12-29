@@ -10,6 +10,9 @@
 #include "usb_main.h"
 #include "usb_util.h"
 #include "wait.h"
+#ifdef VIA_ENABLE
+#    include "nvm_eeconfig.h"
+#endif
 
 #define BT_PAIR_HOLD_MS     3000U
 #define DFU_HOLD_MS         3000U
@@ -43,6 +46,10 @@ static uint8_t  lamp_test_stage       = 0; /* 0=off, 1=White, 2=Red, 3=Green, 4=
 static bool     indicator_temp_rgb_on = false;
 static uint16_t active_os_keycode     = KC_NO;
 static uint16_t active_os_source_kc   = KC_NO;
+#ifdef VIA_ENABLE
+static bool            restore_keymap_after_via_reset = false;
+static keymap_config_t preserved_keymap_config;
+#endif
 
 static void zoom65_trigger_host_indicator(void) {
     host_indicator_active = true;
@@ -76,6 +83,9 @@ void eeconfig_init_kb(void) {
     /* Read defaults written by eeconfig_init_quantum() first so oneshot_enable / autocorrect_enable
      * are preserved, then default fresh EEPROM to Mac layout + USB NKRO ON
      * (Vial's qmk_settings_reset() clears keymap_config.raw = 0, overriding NKRO_DEFAULT_ON). */
+#ifdef VIA_ENABLE
+    restore_keymap_after_via_reset = false;
+#endif
     eeconfig_read_keymap(&keymap_config);
     keymap_config.swap_lalt_lgui = true;
     keymap_config.swap_ralt_rgui = true;
@@ -83,6 +93,24 @@ void eeconfig_init_kb(void) {
     eeconfig_update_keymap(&keymap_config);
     eeconfig_init_user();
 }
+
+#ifdef VIA_ENABLE
+void via_init_kb(void) {
+    /* Vial generates a fresh random BUILD_ID on every compile. On firmware upgrades where
+     * core EECONFIG magic is already initialized (check nvm_eeconfig_is_enabled(), NOT
+     * eeconfig_is_enabled() which also requires via_eeprom_is_valid()), via_init() calls
+     * eeconfig_init_via() -> dynamic_keymap_reset() -> qmk_settings_reset(), which zeroes
+     * keymap_config.raw (clearing Mac swap_lalt_lgui/swap_ralt_rgui and nkro) and marks
+     * VIA valid before quantum_init() runs (so eeconfig_init_kb() will NOT run).
+     * Snapshot the user's keymap_config here so keyboard_post_init_kb() restores it intact. */
+    if (nvm_eeconfig_is_enabled() && !via_eeprom_is_valid()) {
+        eeconfig_read_keymap(&preserved_keymap_config);
+        restore_keymap_after_via_reset = true;
+    } else {
+        restore_keymap_after_via_reset = false;
+    }
+}
+#endif
 
 void keyboard_pre_init_kb(void) {
     /* Initialize / resume .noinit SRAM flight recorder first so every boot event is captured */
@@ -95,6 +123,13 @@ void keyboard_pre_init_kb(void) {
 }
 
 void keyboard_post_init_kb(void) {
+#ifdef VIA_ENABLE
+    if (restore_keymap_after_via_reset) {
+        restore_keymap_after_via_reset = false;
+        keymap_config                  = preserved_keymap_config;
+        eeconfig_update_keymap(&keymap_config);
+    }
+#endif
     /* Use CONNECTION_HOST_AUTO by default so:
      * - Enumerated USB PC automatically uses USB (and Vial works out of the box)
      * - Unplugged OR plugged into a wall charger / power bank automatically uses Bluetooth */

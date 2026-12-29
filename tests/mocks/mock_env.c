@@ -53,8 +53,10 @@ void mock_reset(void) {
     USBD1.state  = USB_READY;
     USBD1.status = 0U;
 
-    g_mock.conn_desired = CONNECTION_HOST_AUTO;
-    g_mock.rgb_enabled  = true;
+    g_mock.conn_desired     = CONNECTION_HOST_AUTO;
+    g_mock.rgb_enabled      = true;
+    g_mock.eeconfig_enabled = true;
+    g_mock.via_eeprom_valid = true;
     /* Default pins HIGH like GENERIC_AT32_F415XX board.h pull-ups */
     for (size_t i = 0; i < MOCK_PIN_COUNT; ++i) {
         g_mock.pin_level[i] = 1U;
@@ -385,6 +387,18 @@ led_t host_keyboard_led_state(void) {
 }
 
 static keymap_config_t s_mock_eeconfig_keymap = {.raw = 0};
+
+bool nvm_eeconfig_is_enabled(void) {
+    return g_mock.eeconfig_enabled;
+}
+
+bool eeconfig_is_enabled(void) {
+    return g_mock.eeconfig_enabled && g_mock.via_eeprom_valid;
+}
+
+bool via_eeprom_is_valid(void) {
+    return g_mock.via_eeprom_valid;
+}
 
 void eeconfig_read_keymap(keymap_config_t *cfg) {
     if (cfg != NULL) {

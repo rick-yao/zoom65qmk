@@ -134,7 +134,15 @@ make all
    make tools
    python3 ./tools/load_vial_profile.py profiles/your_profile.vil
    ```
-5. 如需 100% 恢复原厂固件：
+5. **日常升级一键刷机 + 自动恢复个人配置**（键盘已在 Vial 中长按 `Esc + Enter` 解锁，或已处于 DFU 模式时）：
+   ```bash
+   # 直接刷入 build/ 最新固件并自动恢复 profiles/ 里的个人 .vil 配置
+   ./tools/update_keyboard.sh
+
+   # 如需先重新编译校验最新代码再刷入并恢复配置：
+   ./tools/update_keyboard.sh --build
+   ```
+6. 如需 100% 恢复原厂固件：
    ```bash
    ./tools/flash_and_backup.sh restore zoom65v2_factory_128k.bin
    ```

@@ -137,10 +137,40 @@ def test_flash_and_backup_restore_validation() -> None:
         assert "factory UID region" in res2.stderr
 
 
+def test_update_keyboard_cli() -> None:
+    script = REPO / "tools" / "update_keyboard.sh"
+    res_syntax = subprocess.run(
+        ["bash", "-n", str(script)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert res_syntax.returncode == 0, res_syntax.stderr
+
+    res_help = subprocess.run(
+        ["bash", str(script), "--help"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert res_help.returncode == 0
+    assert "--build" in res_help.stdout and "--profile" in res_help.stdout
+
+    res_missing = subprocess.run(
+        ["bash", str(script), "--profile", "/nonexistent/does_not_exist.vil"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert res_missing.returncode != 0
+    assert "Profile file not found" in res_missing.stderr
+
+
 def main() -> int:
     test_load_vial_profile()
     test_decode_blackbox()
     test_flash_and_backup_restore_validation()
+    test_update_keyboard_cli()
     print("test_tools: ALL TESTS PASSED")
     return 0
 

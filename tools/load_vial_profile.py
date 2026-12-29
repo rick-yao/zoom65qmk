@@ -376,6 +376,14 @@ def main() -> int:
         write_pkts.append(pkt.ljust(32, b"\x00"))
         settings_expected.append((21, val))
 
+    # 2c. Write VIA layout_options (id_set_keyboard_value 0x03, id_layout_options 0x02, 4-byte BE)
+    layout_options_expected = None
+    if "layout_options" in profile and profile["layout_options"] is not None:
+        lo_val = int(profile["layout_options"]) & 0xFFFFFFFF
+        pkt = bytes([0x03, 0x02]) + lo_val.to_bytes(4, "big")
+        write_pkts.append(pkt.ljust(32, b"\x00"))
+        layout_options_expected = lo_val
+
     raw_batch(hid_bin, write_pkts)
 
     # 3. Read back full keymap buffer via id_dynamic_keymap_get_buffer (0x12) and verify 100% match
@@ -424,6 +432,17 @@ def main() -> int:
                 print(f"ERROR: QMK Setting QSID {qsid} mismatch: status={rep[0]} wrote=0x{want:X} read=0x{got:X}", file=sys.stderr)
                 return 1
 
+    # 6. Read back VIA layout_options (0x02 0x02 -> [0x02, 0x02, b3, b2, b1, b0])
+    if layout_options_expected is not None:
+        lo_rep = raw_batch(hid_bin, [bytes([0x02, 0x02]).ljust(32, b"\x00")])[0]
+        got_lo = int.from_bytes(lo_rep[2:6], "big")
+        if lo_rep[0] != 0x02 or lo_rep[1] != 0x02 or got_lo != layout_options_expected:
+            print(
+                f"ERROR: VIA layout_options mismatch: wrote=0x{layout_options_expected:X} read=0x{got_lo:X}",
+                file=sys.stderr,
+            )
+            return 1
+
     # Warn explicitly if the .vil profile contains dynamic sections not flashed by this CLI tool
     skipped_sections = []
     for sec in ("macro", "tap_dance", "combo", "key_override"):
@@ -441,9 +460,10 @@ def main() -> int:
         )
 
     settings_note = f" + {len(settings_expected)} QMK setting(s)" if settings_expected else ""
+    lo_note = f" + layout_options={layout_options_expected}" if layout_options_expected is not None else ""
     print(
         f"OK: Loaded and verified {vil_path.name} "
-        f"({LAYERS} layers / {len(buf)} bytes + {len(enc_expected)} encoder mappings{settings_note})."
+        f"({LAYERS} layers / {len(buf)} bytes + {len(enc_expected)} encoder mappings{settings_note}{lo_note})."
     )
     return 0
 

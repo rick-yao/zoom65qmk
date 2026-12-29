@@ -632,6 +632,61 @@ static void test_timer_wraparound_boundaries(void) {
     assert(!rgb_matrix_is_enabled());
 }
 
+/* 19. Regression: Firmware upgrade (Vial BUILD_ID change) preserves Mac/Win & NKRO keymap_config
+ *     across qmk_settings_reset(), while normal boots do not rewrite EEPROM and fresh EEPROM still gets defaults. */
+extern void via_init_kb(void);
+static void test_via_upgrade_preserves_keymap_config(void) {
+    /* Case A: Existing configured keyboard upgrades to new firmware (BUILD_ID mismatch) */
+    mock_reset();
+    keymap_config_t user_cfg = {.raw = 0U};
+    user_cfg.swap_lalt_lgui  = true;
+    user_cfg.swap_ralt_rgui  = true;
+    user_cfg.nkro            = true;
+    eeconfig_update_keymap(&user_cfg);
+    g_mock.eeconfig_keymap_writes = 0U;
+    g_mock.eeconfig_enabled       = true;
+    g_mock.via_eeprom_valid       = false;
+    /* Faithful to real QMK: eeconfig_is_enabled() is false whenever via_eeprom_is_valid() is false */
+    assert(!eeconfig_is_enabled());
+    assert(nvm_eeconfig_is_enabled());
+
+    /* 1. via_init() runs via_init_kb() before eeconfig_init_via() */
+    via_init_kb();
+    /* 2. Simulate Vial's qmk_settings_reset() wiping keymap_config.raw = 0x0400 (oneshot only) */
+    keymap_config_t wiped = {.raw = 0x0400U};
+    eeconfig_update_keymap(&wiped);
+    keymap_config = wiped;
+    /* 3. keyboard_post_init_kb() restores the user's pre-upgrade keymap_config */
+    keyboard_post_init_kb();
+    assert(keymap_config.swap_lalt_lgui == true);
+    assert(keymap_config.swap_ralt_rgui == true);
+    assert(keymap_config.nkro == true);
+    keymap_config_t persisted = {.raw = 0U};
+    eeconfig_read_keymap(&persisted);
+    assert(persisted.raw == user_cfg.raw);
+
+    /* Case B: Normal reboot on same firmware (via_eeprom_valid == true) -> zero EEPROM writes */
+    g_mock.eeconfig_keymap_writes = 0U;
+    g_mock.eeconfig_enabled       = true;
+    g_mock.via_eeprom_valid       = true;
+    via_init_kb();
+    keyboard_post_init_kb();
+    assert(g_mock.eeconfig_keymap_writes == 0U);
+
+    /* Case C: Fresh erased EEPROM (eeconfig_enabled == false) -> eeconfig_init_kb() defaults win */
+    mock_reset();
+    keymap_config_t blank = {.raw = 0U};
+    eeconfig_update_keymap(&blank);
+    g_mock.eeconfig_enabled = false;
+    g_mock.via_eeprom_valid = false;
+    via_init_kb();
+    eeconfig_init_kb();
+    keyboard_post_init_kb();
+    assert(keymap_config.swap_lalt_lgui == true);
+    assert(keymap_config.swap_ralt_rgui == true);
+    assert(keymap_config.nkro == true);
+}
+
 int main(void) {
     test_boot_modes_usb_charger_battery();
     test_usb_hot_unplug_auto_fallback();
@@ -651,6 +706,7 @@ int main(void) {
     test_bt_sleep_cancel_within_800ms();
     test_overlapping_bt_and_os_keys();
     test_timer_wraparound_boundaries();
-    printf("test_zoom65_logic: ALL 18 INTEGRATION TESTS PASSED\n");
+    test_via_upgrade_preserves_keymap_config();
+    printf("test_zoom65_logic: ALL 19 INTEGRATION TESTS PASSED\n");
     return 0;
 }
