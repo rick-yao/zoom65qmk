@@ -42,6 +42,7 @@ static void input_cb(void *ctx, IOReturn res, void *sender, IOHIDReportType type
 }
 
 static int send_and_recv(IOHIDDeviceRef dev, const uint8_t tx[REPORT_LEN], uint8_t rx[REPORT_LEN]) {
+    memset(rx, 0, REPORT_LEN);
     g_got_reply = 0;
     IOReturn r  = IOHIDDeviceSetReport(dev, kIOHIDReportTypeOutput, 0, tx, REPORT_LEN);
     if (r != kIOReturnSuccess) {
@@ -77,7 +78,10 @@ static IOHIDDeviceRef open_zoom65_raw_hid(IOHIDManagerRef *out_mgr) {
 
     IOHIDManagerSetDeviceMatching(mgr, match);
     CFRelease(match);
-    IOHIDManagerOpen(mgr, kIOHIDOptionsTypeNone);
+    if (IOHIDManagerOpen(mgr, kIOHIDOptionsTypeNone) != kIOReturnSuccess) {
+        CFRelease(mgr);
+        return NULL;
+    }
 
     CFSetRef devs = IOHIDManagerCopyDevices(mgr);
     if (!devs || CFSetGetCount(devs) == 0) {
@@ -89,6 +93,12 @@ static IOHIDDeviceRef open_zoom65_raw_hid(IOHIDManagerRef *out_mgr) {
 
     CFIndex count = CFSetGetCount(devs);
     IOHIDDeviceRef *arr = calloc((size_t)count, sizeof(IOHIDDeviceRef));
+    if (!arr) {
+        CFRelease(devs);
+        IOHIDManagerClose(mgr, kIOHIDOptionsTypeNone);
+        CFRelease(mgr);
+        return NULL;
+    }
     CFSetGetValues(devs, (const void **)arr);
     IOHIDDeviceRef dev = arr[0];
     CFRetain(dev);
@@ -155,8 +165,10 @@ int main(int argc, char **argv) {
         for (uint8_t p = 0; p < BB_PAGE_COUNT; p++) {
             memset(tx, 0, sizeof(tx));
             tx[0] = BB_CMD; tx[1] = sub; tx[2] = p;
-            if (send_and_recv(dev, tx, rx) != 0 || rx[0] != BB_CMD || rx[3] == 0xFF) {
-                fprintf(stderr, "ERROR: Failed reading page %u\n", p);
+            if (send_and_recv(dev, tx, rx) != 0 || rx[0] != BB_CMD ||
+                rx[1] != sub || rx[2] != p || rx[3] == 0xFF || rx[3] == 0 || rx[3] > BB_CHUNK_BYTES) {
+                fprintf(stderr, "ERROR: Failed reading page %u (hdr=%02X %02X %02X len=%u)\n",
+                        p, rx[0], rx[1], rx[2], rx[3]);
                 rc = 1;
                 break;
             }
@@ -179,8 +191,12 @@ int main(int argc, char **argv) {
         memset(tx, 0, sizeof(tx));
         tx[0] = BB_CMD;
         tx[1] = (strcmp(argv[1], "snapshot") == 0) ? 0x04 : (strcmp(argv[1], "clear-ram") == 0 ? 0x05 : 0x06);
-        if (send_and_recv(dev, tx, rx) != 0 || rx[0] != BB_CMD || rx[2] != 0x00) {
-            fprintf(stderr, "ERROR: Command %s failed (status=0x%02X)\n", argv[1], rx[2]);
+        if (send_and_recv(dev, tx, rx) != 0) {
+            fprintf(stderr, "ERROR: Command %s transport failed\n", argv[1]);
+            rc = 1;
+        } else if (rx[0] != BB_CMD || rx[1] != tx[1] || rx[2] != 0x00) {
+            fprintf(stderr, "ERROR: Command %s failed (cmd=0x%02X sub=0x%02X status=0x%02X)\n",
+                    argv[1], rx[0], rx[1], rx[2]);
             rc = 1;
         } else {
             printf("OK: %s completed.\n", argv[1]);
@@ -189,7 +205,13 @@ int main(int argc, char **argv) {
         char line[256];
         while (fgets(line, sizeof(line), stdin) != NULL) {
             size_t len = strlen(line);
-            while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == '\n' || line[len - 1] == ' ')) {
+            if (len == sizeof(line) - 1 && line[len - 1] != '\n') {
+                fprintf(stderr, "ERROR: Input line exceeds %zu characters\n", sizeof(line) - 1);
+                rc = 1;
+                break;
+            }
+            while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == '\n' ||
+                               line[len - 1] == ' ' || line[len - 1] == '\t')) {
                 line[--len] = '\0';
             }
             if (len == 0) {

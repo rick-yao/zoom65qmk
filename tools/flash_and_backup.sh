@@ -66,7 +66,7 @@ case "$cmd" in
 import struct, sys
 data = open(sys.argv[1], "rb").read()
 msp, reset = struct.unpack_from("<II", data, 0)
-if not (0x20000000 < msp <= 0x20008000 and 0x08000000 <= (reset & ~1) < 0x08040000):
+if not (0x20000000 < msp <= 0x20008000 and (msp % 8) == 0 and (reset & 1) == 1 and 0x08000000 <= (reset & ~1) < 0x08020000):
     print(f"ERROR: Backup vector table looks invalid (MSP=0x{msp:08X}, Reset=0x{reset:08X})!", file=sys.stderr)
     sys.exit(1)
 lic = data[0x1E400:0x1E500]
@@ -124,6 +124,25 @@ PY
             echo "ERROR: Expected 131072-byte full 128 KB backup, got $bak_size bytes." >&2
             exit 1
         fi
+        # Validate ARM vector table & non-blank factory UID region before overwriting full 128 KB Flash!
+        python3 - "$bak" << 'PY'
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+msp, reset = struct.unpack_from("<II", data, 0)
+if not (0x20000000 < msp <= 0x20008000 and (msp % 8) == 0):
+    print(f"ERROR: Refusing restore — invalid MSP 0x{msp:08X} in backup file!", file=sys.stderr)
+    sys.exit(1)
+if not ((reset & 1) == 1 and 0x08000000 <= (reset & ~1) < 0x08020000):
+    print(f"ERROR: Refusing restore — invalid Reset_Handler 0x{reset:08X} in backup file!", file=sys.stderr)
+    sys.exit(1)
+lic = data[0x1E400:0x1E500]
+non_ff = sum(1 for b in lic if b != 0xFF)
+non_00 = sum(1 for b in lic if b != 0x00)
+if non_ff == 0 or non_00 == 0:
+    print(f"ERROR: Refusing restore — factory UID region 0x0801E400..0x0801E500 is blank (non_ff={non_ff}, non_00={non_00})!", file=sys.stderr)
+    sys.exit(1)
+print(f"Restore image verified: MSP=0x{msp:08X}, Reset=0x{reset:08X}, UID region has {non_ff}/256 non-0xFF bytes.")
+PY
         check_device
         echo "Restoring full 128 KB Flash backup from $bak..."
         dfu-util -d "$DFU_VIDPID" -a 0 -s "${FLASH_BASE}:leave" -D "$bak"

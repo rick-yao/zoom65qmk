@@ -188,14 +188,21 @@ void gpio_set_pin_output_push_pull(pin_t pin) {
 
 void nvicEnableVector(uint32_t n, uint32_t prio) {
     if (n == AT32_TMR1_OVF_TMR10_NUMBER) {
-        g_mock.tmr1_irq_enabled = true;
-        g_mock.tmr1_irq_prio    = prio;
+        g_mock.tmr1_irq_enabled         = true;
+        g_mock.tmr1_irq_prio            = prio;
+        g_mock.tmr1_irq_enable_le_count = g_mock.le_pulse_count;
     }
 }
 
 void nvicDisableVector(uint32_t n) {
     if (n == AT32_TMR1_OVF_TMR10_NUMBER) {
         g_mock.tmr1_irq_enabled = false;
+    }
+}
+
+void nvicClearPending(uint32_t n) {
+    if (n == AT32_TMR1_OVF_TMR10_NUMBER) {
+        g_mock.tmr1_irq_clear_count++;
     }
 }
 
@@ -414,6 +421,11 @@ void unregister_code16(uint16_t kc) {
 
 bool rgb_matrix_is_enabled(void) {
     return g_mock.rgb_enabled;
+}
+
+void rgb_matrix_enable(void) {
+    g_mock.rgb_enabled = true;
+    g_mock.rgb_enable_eeprom_count++;
 }
 
 void rgb_matrix_enable_noeeprom(void) {

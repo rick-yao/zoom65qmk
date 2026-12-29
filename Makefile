@@ -82,7 +82,8 @@ test:
 		"$(ROOT_DIR)/tests/test_zoom65_logic.c" "$(KB_SRC)/zoom65_v2_wireless.c" "$(KB_SRC)/blackbox.c" "$(KB_SRC)/bt_uart.c" "$(KB_SRC)/bt_protocol.c" \
 		"$(KB_SRC)/battery.c" "$(KB_SRC)/my9373_rgb.c" "$(KB_SRC)/my9373_protocol.c" "$(ROOT_DIR)/tests/mocks/mock_env.c" \
 		-o "$(ROOT_DIR)/tests/bin/test_zoom65_logic" && \
-	"$(ROOT_DIR)/tests/bin/test_zoom65_logic"
+	"$(ROOT_DIR)/tests/bin/test_zoom65_logic" && \
+	"$(PYTHON)" "$(ROOT_DIR)/tests/test_tools.py"
 
 tools:
 ifeq ($(UNAME_S),Darwin)

@@ -257,6 +257,13 @@ static void test_parser_feed_line(void) {
     assert(bt_parser_feed_line(&st, "ERROR:2\r\n"));
     assert(!st.last_ok && st.last_error);
 
+    /* Regression test (M3): glued ERROR:+EVENT / ERROR:+LEDPAGE must NOT drop async events */
+    assert(bt_parser_feed_line(&st, "+EVENT:0004\r\n"));
+    assert(st.state == BT_STATE_CONNECTED);
+    assert(bt_parser_feed_line(&st, "ERROR:+EVENT:0010+LEDPAGE:03\r\n"));
+    assert(st.last_error && !st.last_ok);
+    assert(st.state == BT_STATE_DISCONNECTED && st.last_event == 0x10U && st.led_state == 0x03U);
+
     /* Malformed, empty, and unknown lines must return false without clobbering state */
     bt_conn_state_t saved_state = st.state;
     uint8_t         saved_led   = st.led_state;

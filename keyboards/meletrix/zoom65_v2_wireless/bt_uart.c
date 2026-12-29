@@ -73,6 +73,8 @@ typedef enum {
     BT_PENDING_NONE = 0,
     BT_PENDING_CONNECT,
     BT_PENDING_PAIR,
+    BT_PENDING_DISCONNECT,
+    BT_PENDING_DEEPSLEEP,
 } bt_pending_action_t;
 
 static bt_parser_state_t bt_parser;
@@ -83,17 +85,18 @@ static char   bt_rx_buf[BT_RX_BUF_SIZE];
 static size_t bt_rx_len      = 0;
 static bool   bt_rx_overflow = false;
 
-static bt_init_step_t      bt_init_step       = BT_INIT_DONE;
-static uint32_t            bt_init_timer      = 0;
-static bool                bt_init_cmd_sent   = false;
-static uint8_t             bt_init_at_retries = 0;
-static bt_deferred_cmd_t   bt_deferred_cmd    = BT_DEFERRED_NONE;
-static uint32_t            bt_deferred_timer  = 0;
-static uint32_t            bt_deferred_delay  = 0;
-static bt_pending_action_t bt_pending_action  = BT_PENDING_NONE;
-static uint8_t             bt_pending_channel = 1;
-static bool                bt_boot_reconnect  = false;
-static uint32_t            bt_hid_log_timer   = 0;
+static bt_init_step_t      bt_init_step        = BT_INIT_DONE;
+static uint32_t            bt_init_timer       = 0;
+static bool                bt_init_cmd_sent    = false;
+static uint8_t             bt_init_at_retries  = 0;
+static bt_deferred_cmd_t   bt_deferred_cmd     = BT_DEFERRED_NONE;
+static uint32_t            bt_deferred_timer   = 0;
+static uint32_t            bt_deferred_delay   = 0;
+static bool                bt_wake_pin_low     = false;
+static bt_pending_action_t bt_pending_action   = BT_PENDING_NONE;
+static uint8_t             bt_pending_channel  = 1;
+static bool                bt_boot_reconnect   = false;
+static uint32_t            bt_hid_log_timer    = 0;
 static uint32_t            bt_pair_probe_timer = 0;
 
 static const SerialConfig bt_serial_cfg = {
@@ -143,12 +146,32 @@ static void bt_uart_send_select_channel(uint8_t channel) {
     }
 }
 
+static void bt_uart_release_wake_pin_if_low(void) {
+    if (bt_wake_pin_low) {
+        gpio_write_pin_high(ZOOM65_BT_WAKE_PIN);
+        bt_wake_pin_low = false;
+    }
+}
+
 static void bt_uart_restart_init(void) {
+    /* Cancel any stale deferred command & release PC2 so deferred commands never
+     * interleave into the AT init sequence or leave PC2 stuck LOW. */
+    bt_deferred_cmd    = BT_DEFERRED_NONE;
+    bt_uart_release_wake_pin_if_low();
     bt_init_step       = BT_INIT_AT;
     bt_init_timer      = timer_read32();
     bt_init_cmd_sent   = false;
     bt_init_at_retries = 0;
     bt_parser.last_ok  = false;
+}
+
+static uint8_t bt_report_first_active_key(const report_keyboard_t *report) {
+    for (size_t i = 0; i < 6U; i++) {
+        if (report->keys[i] != 0U) {
+            return report->keys[i];
+        }
+    }
+    return 0U;
 }
 
 static void bt_uart_drain_rx(void) {
@@ -179,16 +202,19 @@ static void bt_uart_drain_rx(void) {
                 } else if (bt_parser.state != prev_state) {
                     blackbox_log(BB_EVT_BT_STATE, (uint8_t)bt_parser.state, bt_channel);
                 } else if (!matched && bt_init_step == BT_INIT_DONE && bt_parser.state == BT_STATE_PAIRING) {
-                    /* Diagnostic breadcrumb: capture first 2 ASCII bytes of any unexpected pairing RX line */
+                    /* Diagnostic breadcrumb: capture first 2 ASCII bytes under dedicated event ID */
                     uint16_t tag = (uint16_t)(((uint16_t)(uint8_t)bt_rx_buf[0] << 8) |
                                               (uint8_t)(bt_rx_len > 1U ? bt_rx_buf[1] : 0U));
-                    blackbox_log(BB_EVT_BT_EVENT_HEX, (uint8_t)bt_parser.state, tag);
+                    blackbox_log(BB_EVT_BT_RX_UNKNOWN, (uint8_t)bt_parser.state, tag);
                 }
                 if (bt_parser.system_ready) {
                     /* Fresh "System is up" banner: if init had already timed out or finished,
                      * re-run AT setup so AT+AUTOEVENT=ENABLE / AT+EVENT=00FF are never lost. */
                     if (bt_init_step == BT_INIT_DONE) {
                         blackbox_log(BB_EVT_BT_CMD, 6U, bt_channel); /* 6 = reinit */
+                        if (prev_state == BT_STATE_CONNECTED && bt_pending_action == BT_PENDING_NONE) {
+                            bt_boot_reconnect = true;
+                        }
                         bt_uart_restart_init();
                     }
                 } else {
@@ -297,6 +323,12 @@ static void bt_uart_service_init(void) {
             } else if (bt_pending_action == BT_PENDING_CONNECT) {
                 bt_pending_action = BT_PENDING_NONE;
                 bt_uart_select_and_connect(bt_pending_channel);
+            } else if (bt_pending_action == BT_PENDING_DISCONNECT) {
+                bt_pending_action = BT_PENDING_NONE;
+                bt_uart_disconnect();
+            } else if (bt_pending_action == BT_PENDING_DEEPSLEEP) {
+                bt_pending_action = BT_PENDING_NONE;
+                bt_uart_enter_deepsleep();
             } else if (bt_boot_reconnect && bt_parser.state != BT_STATE_CONNECTED) {
                 bt_boot_reconnect = false;
                 bt_uart_select_and_connect(bt_channel);
@@ -325,12 +357,14 @@ static void bt_uart_service_deferred(void) {
         case BT_DEFERRED_WAKE_RELEASE_CONN:
             /* Non-blocking PC2 wake release (eliminates 20 ms main-loop stall!) */
             gpio_write_pin_high(ZOOM65_BT_WAKE_PIN);
+            bt_wake_pin_low   = false;
             bt_deferred_cmd   = BT_DEFERRED_SELECT_CONN;
             bt_deferred_timer = timer_read32();
             bt_deferred_delay = BT_WAKE_SETTLE_MS;
             break;
         case BT_DEFERRED_WAKE_RELEASE_DISCOVER:
             gpio_write_pin_high(ZOOM65_BT_WAKE_PIN);
+            bt_wake_pin_low   = false;
             bt_deferred_cmd   = BT_DEFERRED_SELECT_DISCOVER;
             bt_deferred_timer = timer_read32();
             bt_deferred_delay = BT_WAKE_SETTLE_MS;
@@ -369,10 +403,13 @@ static void bt_uart_service_deferred(void) {
 
 void bluetooth_init(void) {
     bt_parser_init(&bt_parser);
-    bt_rx_len       = 0;
-    bt_rx_overflow  = false;
-    bt_channel      = 1;
-    bt_deferred_cmd = BT_DEFERRED_NONE;
+    bt_rx_len         = 0;
+    bt_rx_overflow    = false;
+    bt_channel        = 1;
+    bt_deferred_cmd   = BT_DEFERRED_NONE;
+    bt_wake_pin_low   = false;
+    bt_boot_reconnect = false;
+    bt_hid_log_timer  = 0;
 
     /* Configure PC2 wake/reset pin and USART2 pins under system lock so
      * GPIOA->CFGLR/CFGHR cannot race with the 15.625 kHz MY9373 scan ISR. */
@@ -420,12 +457,13 @@ void bluetooth_send_keyboard(report_keyboard_t *report) {
     if (report == NULL || bt_init_step != BT_INIT_DONE) {
         return;
     }
+    uint8_t first_key  = bt_report_first_active_key(report);
+    bool    has_active = (report->mods != 0U || first_key != 0U);
     if (bt_parser.state != BT_STATE_CONNECTED) {
         /* Self-healing probe: if the BT module paired silently without pushing +EVENT:0004,
          * query AT+CONN? on the user's first keypress (>= 1.5 s after pairing started). */
         if (bt_parser.state == BT_STATE_PAIRING && bt_deferred_cmd == BT_DEFERRED_NONE &&
-            (report->mods != 0U || report->keys[0] != 0U) &&
-            timer_elapsed32(bt_pair_probe_timer) >= 1500U) {
+            has_active && timer_elapsed32(bt_pair_probe_timer) >= 1500U) {
             bt_pair_probe_timer = timer_read32();
             bt_uart_write_str("AT+CONN?\r\n");
         }
@@ -435,10 +473,10 @@ void bluetooth_send_keyboard(report_keyboard_t *report) {
     size_t  n = bt_encode_hid_keyboard(frame, sizeof(frame), report->mods, report->keys);
     if (n > 0) {
         bt_uart_write(frame, n);
-        if ((report->mods != 0U || report->keys[0] != 0U) &&
+        if (has_active &&
             (bt_hid_log_timer == 0U || timer_elapsed32(bt_hid_log_timer) >= 1000U)) {
             bt_hid_log_timer = timer_read32();
-            blackbox_log(BB_EVT_BT_CMD, 7U, (uint16_t)(((uint16_t)report->mods << 8) | report->keys[0]));
+            blackbox_log(BB_EVT_BT_CMD, 7U, (uint16_t)(((uint16_t)report->mods << 8) | first_key));
         }
     }
 }
@@ -494,9 +532,16 @@ void bluetooth_send_raw_hid(uint8_t *data, uint8_t length) {
 static bool bt_uart_prepare_channel(uint8_t channel) {
     bt_channel = channel;
 
+    if (bt_wake_pin_low) {
+        /* Already in the middle of a 10 ms LOW wake pulse on PC2: keep PC2 LOW and
+         * let bt_uart_service_deferred() finish releasing it, targeting the new channel. */
+        return true;
+    }
+
     if (bt_parser.state == BT_STATE_SLEEP) {
         /* Start non-blocking 10 ms LOW pulse on PC2 (released in bt_uart_service_deferred) */
         gpio_write_pin_low(ZOOM65_BT_WAKE_PIN);
+        bt_wake_pin_low = true;
         bt_parser.state = BT_STATE_IDLE;
         blackbox_log(BB_EVT_BT_CMD, 5U, channel); /* 5 = wake */
         return true;
@@ -510,7 +555,8 @@ void bt_uart_select_and_connect(uint8_t channel) {
     if (channel < 1U || channel > 3U) {
         return;
     }
-    if (bt_init_step == BT_INIT_DONE && bt_parser.state == BT_STATE_CONNECTED && bt_channel == channel) {
+    if (bt_init_step == BT_INIT_DONE && bt_parser.state == BT_STATE_CONNECTED &&
+        bt_channel == channel && bt_deferred_cmd == BT_DEFERRED_NONE && !bt_wake_pin_low) {
         return;
     }
     blackbox_log(BB_EVT_BT_CMD, 1U, channel); /* 1 = connect */
@@ -519,10 +565,13 @@ void bt_uart_select_and_connect(uint8_t channel) {
         bt_pending_channel = channel;
         return;
     }
+    bool was_waking      = bt_wake_pin_low;
     bool woke_from_sleep = bt_uart_prepare_channel(channel);
     bt_deferred_cmd      = woke_from_sleep ? BT_DEFERRED_WAKE_RELEASE_CONN : BT_DEFERRED_CONN;
-    bt_deferred_timer    = timer_read32();
-    bt_deferred_delay    = woke_from_sleep ? BT_WAKE_PULSE_LOW_MS : BT_CMD_FOLLOWUP_MS;
+    if (!was_waking) {
+        bt_deferred_timer = timer_read32();
+        bt_deferred_delay = woke_from_sleep ? BT_WAKE_PULSE_LOW_MS : BT_CMD_FOLLOWUP_MS;
+    }
 }
 
 void bt_uart_start_pairing(uint8_t channel) {
@@ -535,12 +584,15 @@ void bt_uart_start_pairing(uint8_t channel) {
         bt_pending_channel = channel;
         return;
     }
+    bool was_waking      = bt_wake_pin_low;
     bool woke_from_sleep = bt_uart_prepare_channel(channel);
     bt_parser.state      = BT_STATE_PAIRING;
     bt_pair_probe_timer  = timer_read32();
     bt_deferred_cmd      = woke_from_sleep ? BT_DEFERRED_WAKE_RELEASE_DISCOVER : BT_DEFERRED_DISCOVER;
-    bt_deferred_timer    = timer_read32();
-    bt_deferred_delay    = woke_from_sleep ? BT_WAKE_PULSE_LOW_MS : BT_CMD_FOLLOWUP_MS;
+    if (!was_waking) {
+        bt_deferred_timer = timer_read32();
+        bt_deferred_delay = woke_from_sleep ? BT_WAKE_PULSE_LOW_MS : BT_CMD_FOLLOWUP_MS;
+    }
 }
 
 void bt_uart_request_boot_reconnect(void) {
@@ -553,19 +605,46 @@ void bt_uart_request_boot_reconnect(void) {
 
 void bt_uart_disconnect(void) {
     blackbox_log(BB_EVT_BT_CMD, 3U, bt_channel); /* 3 = disconnect */
-    bt_deferred_cmd = BT_DEFERRED_NONE;
+    bt_boot_reconnect = false;
+    bt_deferred_cmd   = BT_DEFERRED_NONE;
+    bt_uart_release_wake_pin_if_low();
+    if (bt_init_step != BT_INIT_DONE) {
+        bt_pending_action = BT_PENDING_DISCONNECT;
+        return;
+    }
     bt_uart_write_str("AT+DISCONN\r\n");
     bt_parser.state = BT_STATE_DISCONNECTED;
 }
 
 void bt_uart_enter_deepsleep(void) {
     blackbox_log(BB_EVT_BT_CMD, 4U, bt_channel); /* 4 = deepsleep */
+    bt_boot_reconnect = false;
+    bt_uart_release_wake_pin_if_low();
+    if (bt_init_step != BT_INIT_DONE) {
+        bt_pending_action = BT_PENDING_DEEPSLEEP;
+        return;
+    }
     /* Stock firmware @0x08012860: send AT+DISCONN, wait 800 ms, then AT+DEEPSLEEP */
     bt_uart_write_str("AT+DISCONN\r\n");
     bt_parser.state   = BT_STATE_DISCONNECTED;
     bt_deferred_cmd   = BT_DEFERRED_DEEPSLEEP;
     bt_deferred_timer = timer_read32();
     bt_deferred_delay = BT_DEEPSLEEP_DELAY_MS;
+}
+
+void bt_uart_cancel_deepsleep(void) {
+    if (bt_deferred_cmd == BT_DEFERRED_DEEPSLEEP) {
+        bt_deferred_cmd = BT_DEFERRED_NONE;
+    }
+    if (bt_pending_action == BT_PENDING_DEEPSLEEP) {
+        bt_pending_action = BT_PENDING_NONE;
+    }
+}
+
+bool bt_uart_is_sleep_pending(void) {
+    return (bt_parser.state == BT_STATE_SLEEP) ||
+           (bt_deferred_cmd == BT_DEFERRED_DEEPSLEEP) ||
+           (bt_pending_action == BT_PENDING_DEEPSLEEP);
 }
 
 bt_conn_state_t bt_uart_get_state(void) {

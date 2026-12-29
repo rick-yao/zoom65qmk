@@ -145,6 +145,7 @@ extern mock_tmr_regs_t  mock_tmr1_regs;
 
 void nvicEnableVector(uint32_t n, uint32_t prio);
 void nvicDisableVector(uint32_t n);
+void nvicClearPending(uint32_t n);
 
 static inline void __NOP(void) {}
 
@@ -395,6 +396,7 @@ void register_code16(uint16_t kc);
 void unregister_code16(uint16_t kc);
 
 bool rgb_matrix_is_enabled(void);
+void rgb_matrix_enable(void);
 void rgb_matrix_enable_noeeprom(void);
 void rgb_matrix_disable_noeeprom(void);
 void rgb_matrix_set_color(int index, uint8_t r, uint8_t g, uint8_t b);
@@ -454,6 +456,8 @@ typedef struct {
     /* TMR1 NVIC state */
     bool     tmr1_irq_enabled;
     uint32_t tmr1_irq_prio;
+    uint32_t tmr1_irq_clear_count;
+    uint32_t tmr1_irq_enable_le_count; /* le_pulse_count at the moment nvicEnableVector ran */
 
     /* PWM / GPT state */
     bool          pwm_running;
@@ -502,8 +506,9 @@ typedef struct {
     uint16_t key_unreg[MOCK_KEY_EVENTS_CAP];
     size_t   key_unreg_count;
 
-    bool    rgb_enabled;
-    uint8_t rgb_leds[71][3];
+    bool     rgb_enabled;
+    uint32_t rgb_enable_eeprom_count;
+    uint8_t  rgb_leds[71][3];
 } mock_state_t;
 
 extern mock_state_t g_mock;

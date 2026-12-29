@@ -51,6 +51,7 @@ EVENT_NAMES = {
     0x0C: "DFU_JUMP",
     0x0D: "SNAPSHOT",
     0x0E: "FAULT",
+    0x0F: "BT_RX_UNKNOWN",
 }
 
 BT_STATES = {0: "IDLE", 1: "PAIRING", 2: "CONNECTED", 3: "DISCONNECTED", 4: "SLEEP"}
@@ -112,6 +113,11 @@ def format_event(ev_id: int, arg0: int, arg1: int) -> str:
         return f"{name:15s} {'ALLOWED' if arg0 else 'BLOCKED_NO_USB'} vbus={arg1}"
     if ev_id == 0x0E:
         return f"{name:15s} type={FAULT_NAMES.get(arg0, str(arg0))} pc_lo=0x{arg1:04X}"
+    if ev_id == 0x0F:
+        b0, b1 = (arg1 >> 8) & 0xFF, arg1 & 0xFF
+        c0 = chr(b0) if 32 <= b0 < 127 else "."
+        c1 = chr(b1) if 32 <= b1 < 127 else "."
+        return f"{name:15s} state={BT_STATES.get(arg0, str(arg0))} raw=0x{arg1:04X} ('{c0}{c1}')"
     return f"{name:15s} arg0={arg0} arg1=0x{arg1:04X}"
 
 
@@ -119,6 +125,8 @@ def decode_bytes(raw: bytes, elf_path: Path | None) -> int:
     if len(raw) < BLACKBOX_STORE_SIZE:
         print(f"ERROR: Dump too short ({len(raw)} bytes, need {BLACKBOX_STORE_SIZE})", file=sys.stderr)
         return 1
+    if len(raw) > BLACKBOX_STORE_SIZE:
+        print(f"WARNING: Dump larger than {BLACKBOX_STORE_SIZE} bytes ({len(raw)}), decoding first {BLACKBOX_STORE_SIZE} bytes.", file=sys.stderr)
     raw = raw[:BLACKBOX_STORE_SIZE]
 
     fields = struct.unpack_from("<IHHIIHHIIIIIIIIIII", raw, 0)
@@ -160,7 +168,7 @@ def decode_bytes(raw: bytes, elf_path: Path | None) -> int:
             t_ms, ev_id, arg0, arg1 = struct.unpack_from("<IBBH", raw, off)
             print(f"  [{i:3d}] {t_ms:9d} ms | {format_event(ev_id, arg0, arg1)}")
 
-    return 0 if (magic == BLACKBOX_MAGIC and stored_crc == calc_crc) else 1
+    return 0 if (magic == BLACKBOX_MAGIC and version == BLACKBOX_VERSION and stored_crc == calc_crc) else 1
 
 
 def main() -> int:

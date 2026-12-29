@@ -188,8 +188,8 @@ static void my9373_tmr1_init_burst(void) {
     AT32_TMR1->ISTS   = 0U;
     AT32_TMR1->IDEN   = AT32_TMR_IDEN_OVFIEN;
     AT32_TMR1->CTRL1  = AT32_TMR_CTRL1_PRBEN | AT32_TMR_CTRL1_OCMEN;
-
-    nvicEnableVector(AT32_TMR1_OVF_TMR10_NUMBER, MY9373_TMR1_IRQ_PRIORITY);
+    /* Note: NVIC IRQ 25 is cleared and enabled AFTER the synchronous POR zero-frame
+     * latch in my9373_power_on_sequence() so no stale pending IRQ can ever fire mid-POR. */
 }
 
 static void my9373_spi1_init(void) {
@@ -290,11 +290,18 @@ static void my9373_power_on_sequence(void) {
     my9373_shift_frame_spi(NULL);
     my9373_global_latch(false);
 
-    /* Phase-lock Row 0 PMOS with MY9373 Row 0 and launch the first exact 128-GCLK burst */
+    /* Phase-lock Row 0 PMOS with MY9373 Row 0, clear any stale NVIC pending bit,
+     * enable TMR1 OVF IRQ 25, and launch the first exact 128-GCLK burst atomically. */
+    osalSysLock();
+    my9373_all_rows_off();
     s_active_row    = 0U;
     s_frame_pending = false;
     palSetLine(k_row_pins[0U]);
+    AT32_TMR1->ISTS = 0U;
+    nvicClearPending(AT32_TMR1_OVF_TMR10_NUMBER);
+    nvicEnableVector(AT32_TMR1_OVF_TMR10_NUMBER, MY9373_TMR1_IRQ_PRIORITY);
     AT32_TMR1->CTRL1 |= AT32_TMR_CTRL1_TMREN;
+    osalSysUnlock();
 
     s_powered  = true;
     s_fb_dirty = true;
@@ -314,12 +321,17 @@ void my9373_set_power(bool on) {
     if (on) {
         my9373_power_on_sequence();
     } else {
-        /* Stop TMR1 burst engine & disable IRQ first so ISR can never re-enable any row PMOS */
+        /* Stop TMR1 burst engine & disable/clear NVIC IRQ first so ISR can never re-enable any row PMOS */
         nvicDisableVector(AT32_TMR1_OVF_TMR10_NUMBER);
         AT32_TMR1->IDEN  = 0U;
         AT32_TMR1->CTRL1 = 0U;
         AT32_TMR1->BRK   = 0U;
         AT32_TMR1->ISTS  = 0U;
+        nvicClearPending(AT32_TMR1_OVF_TMR10_NUMBER);
+#if defined(__arm__)
+        __DSB();
+        __ISB();
+#endif
         SPI1->CTRL1 &= ~SPI_CTRL1_SPIEN;
 
         osalSysLock();

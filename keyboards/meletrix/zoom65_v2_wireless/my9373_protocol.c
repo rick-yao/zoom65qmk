@@ -10,7 +10,7 @@
  *   Row 0: cols 0..13, 15           (15 LEDs -> indices 0..14)
  *   Row 1: cols 0..15               (16 LEDs -> indices 15..30)
  *   Row 2: cols 0..11, 14, 15       (14 LEDs -> indices 31..44; index 31 = Caps Lock R2C0)
- *   Row 3: cols 0, 2..15            (15 LEDs -> indices 45..59; indices 46..48 = Z, X, C)
+ *   Row 3: cols 0, 2..15            (15 LEDs -> indices 45..59; 46 = ISO extra, 47..49 = Z, X, C)
  *   Row 4: cols 0..3, 5, 7, 11..15  (11 LEDs -> indices 60..70)
  * Total: 71 LEDs. */
 static const my9373_rc_t k_my9373_led_map[MY9373_LED_COUNT] = {

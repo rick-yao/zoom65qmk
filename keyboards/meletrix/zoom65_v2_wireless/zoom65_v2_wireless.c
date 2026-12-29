@@ -42,6 +42,7 @@ static bool     bt_sleep_rgb_off      = false;
 static uint8_t  lamp_test_stage       = 0; /* 0=off, 1=White, 2=Red, 3=Green, 4=Blue */
 static bool     indicator_temp_rgb_on = false;
 static uint16_t active_os_keycode     = KC_NO;
+static uint16_t active_os_source_kc   = KC_NO;
 
 static void zoom65_trigger_host_indicator(void) {
     host_indicator_active = true;
@@ -49,12 +50,14 @@ static void zoom65_trigger_host_indicator(void) {
 }
 
 static bool zoom65_is_usb_pc_asleep(void) {
-    /* Only treat USB_SUSPENDED as a sleeping host PC if USB actually enumerated since VBUS rose.
-     * Prevents dumb wall chargers / power banks (VBUS=1, USB_SUSPENDED, never enumerated) from dimming RGB! */
+    /* Only treat USB_SUSPENDED as a sleeping host PC if USB actually enumerated since VBUS rose
+     * AND the user did not manually switch output to Bluetooth.
+     * Prevents dumb wall chargers (never enumerated) from dimming RGB, AND prevents a background
+     * BT link from relighting RGB or disabling USB Remote Wakeup while the Mac/PC sleeps! */
     return battery_is_usb_present() &&
            usb_was_enumerated &&
            (USB_DRIVER.state == USB_SUSPENDED) &&
-           (connection_get_host() != CONNECTION_HOST_BLUETOOTH);
+           (connection_get_host_raw() != CONNECTION_HOST_BLUETOOTH);
 }
 
 static bool zoom65_is_mac_mode(void) {
@@ -100,9 +103,18 @@ void keyboard_post_init_kb(void) {
     usb_was_enumerated    = prev_usb_enumerated;
     prev_usb_drv_state    = (uint8_t)USB_DRIVER.state;
     prev_rgb_power_req    = true;
+    low_bat_rgb_cutoff    = false;
+    bt_sleep_rgb_off      = false;
+    lamp_test_stage       = 0;
+    bat_check_active      = false;
+    indicator_temp_rgb_on = false;
     host_indicator_active = false;
+    bt_hold_channel       = 0;
+    bt_pair_triggered     = false;
     dfu_hold_active       = false;
     dfu_jump_triggered    = false;
+    active_os_keycode     = KC_NO;
+    active_os_source_kc   = KC_NO;
 
     blackbox_log(BB_EVT_BOOT,
                  (uint8_t)(((battery_is_usb_present() ? 1U : 0U) << 1) | (prev_usb_enumerated ? 1U : 0U)),
@@ -118,8 +130,9 @@ void keyboard_post_init_kb(void) {
 void housekeeping_task_kb(void) {
     battery_task();
 
-    bool usb_present    = battery_is_usb_present();
-    bool usb_enumerated = usb_connected_state();
+    bool usb_present      = battery_is_usb_present();
+    bool usb_enumerated   = usb_connected_state();
+    bool was_usb_attached = usb_was_enumerated;
 
     if (!usb_present) {
         usb_was_enumerated = false;
@@ -132,9 +145,13 @@ void housekeeping_task_kb(void) {
         blackbox_log(BB_EVT_USB_STATE, prev_usb_drv_state, usb_present ? 1U : 0U);
     }
 
-    /* Track runtime USB hot-plug/unplug transitions */
-    if (prev_usb_enumerated && !usb_enumerated) {
-        /* USB unplugged: clear USB key state, return from manual USB lock to AUTO, reconnect BT */
+    /* Track true USB hot-unplug / host drop vs host PC sleep (VBUS=1, USB_SUSPENDED):
+     * - Physical cable unplug (from awake OR sleeping PC): was_usb_attached && !usb_present
+     * - Host-side disconnect on powered hub/KVM: prev_usb_enumerated && !usb_enumerated && state != USB_SUSPENDED
+     * Never drop manual USB lock or auto-reconnect BT while plugged into a sleeping PC! */
+    bool usb_physically_unplugged = was_usb_attached && !usb_present;
+    bool usb_host_dropped         = prev_usb_enumerated && !usb_enumerated && (USB_DRIVER.state != USB_SUSPENDED);
+    if (usb_physically_unplugged || usb_host_dropped) {
         clear_keyboard();
         if (connection_get_host_raw() == CONNECTION_HOST_USB) {
             connection_set_host_noeeprom(CONNECTION_HOST_AUTO);
@@ -261,24 +278,33 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
         }
     }
 
-    /* Any keypress after KC_BT_SLEEP wakes both RGB and the Bluetooth module */
+    /* Any keypress after KC_BT_SLEEP wakes RGB AND either cancels pending deepsleep (within 800 ms)
+     * or wakes Bluetooth from BT_STATE_SLEEP. */
     if (record->event.pressed && keycode != KC_BT_SLEEP) {
         if (bt_sleep_rgb_off) {
             bt_sleep_rgb_off = false;
         }
-        if (bt_uart_get_state() == BT_STATE_SLEEP && !usb_connected_state() &&
+        if (bt_uart_is_sleep_pending() &&
             keycode != KC_BT_HOST1 && keycode != KC_BT_HOST2 && keycode != KC_BT_HOST3) {
-            bt_uart_select_and_connect(bt_uart_get_channel());
+            if (!usb_connected_state()) {
+                bt_uart_select_and_connect(bt_uart_get_channel());
+            } else {
+                bt_uart_cancel_deepsleep();
+            }
         }
     }
 
     switch (keycode) {
         case RM_TOGG:
-            /* If user explicitly toggles RGB while an indicator temporarily enabled it,
-             * relinquish temporary override so user's toggle takes full control. */
+            /* If an indicator temporarily woke RGB while the user's backlight was OFF,
+             * pressing RM_TOGG intends to turn RGB backlight ON (not let QMK XOR it back OFF). */
+#ifdef RGB_MATRIX_ENABLE
             if (record->event.pressed && indicator_temp_rgb_on) {
                 indicator_temp_rgb_on = false;
+                rgb_matrix_enable();
+                return false;
             }
+#endif
             return true;
         case KC_ZOOM_MCTL:
         case KC_ZOOM_TASK:
@@ -295,10 +321,12 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
                 } else {
                     active_os_keycode = is_mac ? KC_LAUNCHPAD : LGUI(KC_E);
                 }
+                active_os_source_kc = keycode;
                 register_code16(active_os_keycode);
-            } else if (active_os_keycode != KC_NO) {
+            } else if (active_os_keycode != KC_NO && keycode == active_os_source_kc) {
                 unregister_code16(active_os_keycode);
-                active_os_keycode = KC_NO;
+                active_os_keycode   = KC_NO;
+                active_os_source_kc = KC_NO;
             }
             return false;
         }
@@ -325,8 +353,8 @@ bool process_record_kb(uint16_t keycode, keyrecord_t *record) {
                 bt_hold_channel   = ch;
                 bt_hold_timer     = timer_read();
                 bt_pair_triggered = false;
-            } else {
-                if (bt_hold_channel == ch && !bt_pair_triggered) {
+            } else if (bt_hold_channel == ch) {
+                if (!bt_pair_triggered) {
                     clear_keyboard();
                     connection_set_host_noeeprom(CONNECTION_HOST_BLUETOOTH);
                     blackbox_log(BB_EVT_HOST_SWITCH, (uint8_t)CONNECTION_HOST_BLUETOOTH, (uint16_t)connection_get_host());

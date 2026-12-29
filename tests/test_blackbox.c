@@ -236,12 +236,39 @@ static void test_raw_hid_protocol_full_roundtrip(void) {
     assert(!blackbox_validate_store(blackbox_get_flash_store()));
 }
 
+/* 6. Corrupted write_idx >= BLACKBOX_MAX_ENTRIES is safely clamped without SRAM OOB */
+static void test_corrupted_write_idx_oob_guard(void) {
+    mock_reset();
+    blackbox_test_reset_all();
+    blackbox_init();
+
+    blackbox_store_t *ram = (blackbox_store_t *)blackbox_get_ram_store();
+    ram->hdr.write_idx    = BLACKBOX_MAX_ENTRIES; /* 120: would overflow entries[120] without guard */
+    g_mock.now_ms         = 777U;
+    blackbox_log(BB_EVT_BOOT, 1U, 42U);
+
+    assert(blackbox_validate_store(ram));
+    assert(ram->hdr.write_idx == 1U);
+    assert(ram->hdr.entry_count == 1U);
+    assert(ram->entries[0].event_id == BB_EVT_BOOT && ram->entries[0].arg1 == 42U);
+
+    /* Same OOB guard in fault path */
+    ram->hdr.write_idx = 500U;
+    const uint32_t frame[8] = {0, 0, 0, 0, 0, 0x08001001U, 0x08002000U, 0x01000000U};
+    blackbox_record_fault_and_save(BB_FAULT_BUSFAULT, frame, 0x20000100U);
+    const blackbox_store_t *fl = blackbox_get_flash_store();
+    assert(blackbox_validate_store(fl));
+    assert(fl->hdr.write_idx == 1U);
+    assert(fl->entries[0].event_id == BB_EVT_FAULT && fl->entries[0].arg0 == BB_FAULT_BUSFAULT);
+}
+
 int main(void) {
     test_cold_and_warm_boot_preservation();
     test_ring_buffer_wraparound();
     test_crc_tamper_detection();
     test_fault_capture_and_flash_persistence();
     test_raw_hid_protocol_full_roundtrip();
-    printf("test_blackbox: ALL 5 TESTS PASSED\n");
+    test_corrupted_write_idx_oob_guard();
+    printf("test_blackbox: ALL 6 TESTS PASSED\n");
     return 0;
 }

@@ -25,16 +25,30 @@ ROWS = 5
 COLS = 15
 LAYERS = 6
 
-# Modifier bit masks matching QMK quantum/modifiers.h
+# Modifier bit masks matching QMK quantum/modifiers.h (5-bit QMK mod mask: bit4=R, bit3=G, bit2=A, bit1=S, bit0=C)
 MOD_MASKS = {
     "LCTL": 0x01,
     "LSFT": 0x02,
     "LALT": 0x04,
     "LGUI": 0x08,
+    "LOPT": 0x04,
+    "LCMD": 0x08,
+    "LWIN": 0x08,
     "RCTL": 0x11,
     "RSFT": 0x12,
     "RALT": 0x14,
     "RGUI": 0x18,
+    "ROPT": 0x14,
+    "RCMD": 0x18,
+    "RWIN": 0x18,
+    "ALGR": 0x14,
+    "CTL": 0x01,
+    "SFT": 0x02,
+    "ALT": 0x04,
+    "GUI": 0x08,
+    "OPT": 0x04,
+    "CMD": 0x08,
+    "WIN": 0x08,
     "C": 0x01,
     "S": 0x02,
     "A": 0x04,
@@ -45,9 +59,39 @@ MOD_MASKS = {
     "LCG": 0x09,
     "LSG": 0x0A,
     "LAG": 0x0C,
+    "LCSG": 0x0B,
+    "LCAG": 0x0D,
+    "LSAG": 0x0E,
+    "C_S": 0x03,
+    "SGUI": 0x0A,
+    "SCMD": 0x0A,
+    "SWIN": 0x0A,
+    "RCS": 0x13,
+    "RCA": 0x15,
+    "RSA": 0x16,
+    "RCG": 0x19,
+    "RSG": 0x1A,
+    "RAG": 0x1C,
+    "RCSG": 0x1B,
+    "RCAG": 0x1D,
+    "RSAG": 0x1E,
     "MEH": 0x07,
     "HYPR": 0x0F,
     "ALL": 0x0F,
+}
+
+# MOD_* constants used inside MT(mod, kc), LM(layer, mod), OSM(mod)
+MOD_BIT_CONSTS = {
+    "MOD_LCTL": 0x01,
+    "MOD_LSFT": 0x02,
+    "MOD_LALT": 0x04,
+    "MOD_LGUI": 0x08,
+    "MOD_RCTL": 0x11,
+    "MOD_RSFT": 0x12,
+    "MOD_RALT": 0x14,
+    "MOD_RGUI": 0x18,
+    "MOD_HYPR": 0x0F,
+    "MOD_MEH": 0x07,
 }
 
 # Aliases used in .vil JSON that differ from QMK v0.28 keycodes.h names
@@ -64,6 +108,18 @@ VIAL_ALIASES = {
     "KC_TRNS": "KC_TRANSPARENT",
     "_______": "KC_TRANSPARENT",
     "XXXXXXX": "KC_NO",
+    # Legacy VIA/Vial RGB keycode aliases mapped to QMK v0.28 RGB Matrix keycodes
+    "RGB_TOG": "RM_TOGG",
+    "RGB_MOD": "RM_NEXT",
+    "RGB_RMOD": "RM_PREV",
+    "RGB_HUI": "RM_HUEU",
+    "RGB_HUD": "RM_HUED",
+    "RGB_SAI": "RM_SATU",
+    "RGB_SAD": "RM_SATD",
+    "RGB_VAI": "RM_VALU",
+    "RGB_VAD": "RM_VALD",
+    "RGB_SPI": "RM_SPDU",
+    "RGB_SPD": "RM_SPDD",
 }
 
 
@@ -106,6 +162,43 @@ def load_qmk_keycodes(repo_root: Path) -> Dict[str, int]:
     return table
 
 
+def parse_mod_expr(expr: str) -> int:
+    """Parse a QMK modifier bitmask expression such as 'MOD_LCTL | MOD_LSFT' or '0x05'."""
+    acc = 0
+    for part in expr.split("|"):
+        tok = part.strip()
+        if tok in MOD_BIT_CONSTS:
+            acc |= MOD_BIT_CONSTS[tok]
+        elif tok in MOD_MASKS:
+            acc |= MOD_MASKS[tok]
+        elif tok.startswith(("0x", "0X")) or tok.isdigit():
+            acc |= int(tok, 0)
+        else:
+            raise ValueError(f"Unknown modifier token in expression: {expr!r}")
+    return acc & 0x1F
+
+
+def split_top_level_args(arg_str: str) -> List[str]:
+    """Split comma-separated arguments respecting nested parentheses."""
+    parts: List[str] = []
+    depth = 0
+    start = 0
+    for idx, ch in enumerate(arg_str):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                raise ValueError(f"Unbalanced parentheses in {arg_str!r}")
+        elif ch == "," and depth == 0:
+            parts.append(arg_str[start:idx].strip())
+            start = idx + 1
+    if depth != 0:
+        raise ValueError(f"Unbalanced parentheses in {arg_str!r}")
+    parts.append(arg_str[start:].strip())
+    return parts
+
+
 def resolve_keycode(kc: object, table: Dict[str, int]) -> int:
     if isinstance(kc, int):
         return 0 if kc < 0 else (kc & 0xFFFF)
@@ -118,11 +211,26 @@ def resolve_keycode(kc: object, table: Dict[str, int]) -> int:
     if s.startswith("0x") or s.startswith("0X"):
         return int(s, 16) & 0xFFFF
 
-    # Layer functions: MO(n), TO(n), TG(n), DF(n), OSL(n), TT(n)
-    m = re.fullmatch(r"(MO|TO|TG|DF|OSL|TT)\((\d+)\)", s)
+    # Vial macros: M0..M127 -> QK_MACRO (0x7700) + n
+    m = re.fullmatch(r"M(\d+)", s)
     if m:
-        fn, layer = m.group(1), int(m.group(2))
-        bases = {
+        idx = int(m.group(1))
+        if idx > 127:
+            raise ValueError(f"Macro index out of range: {s!r}")
+        return table.get("QK_MACRO", 0x7700) | idx
+
+    # Functional call syntax: NAME(args...) supporting nested parentheses
+    m = re.fullmatch(r"([A-Z0-9_]+)\((.*)\)", s)
+    if m:
+        fn, raw_args = m.group(1), m.group(2).strip()
+        args = split_top_level_args(raw_args)
+
+        # Tap Dance: TD(n) -> QK_TAP_DANCE (0x5700) + n
+        if fn == "TD" and len(args) == 1 and args[0].isdigit():
+            return table.get("QK_TAP_DANCE", 0x5700) | (int(args[0]) & 0xFF)
+
+        # Layer functions: MO(n), TO(n), TG(n), DF(n), OSL(n), TT(n)
+        layer_bases = {
             "TO": table.get("QK_TO", 0x5200),
             "MO": table.get("QK_MOMENTARY", 0x5220),
             "DF": table.get("QK_DEF_LAYER", 0x5240),
@@ -130,28 +238,63 @@ def resolve_keycode(kc: object, table: Dict[str, int]) -> int:
             "OSL": table.get("QK_ONE_SHOT_LAYER", 0x5280),
             "TT": table.get("QK_LAYER_TAP_TOGGLE", 0x52C0),
         }
-        return bases[fn] | (layer & 0x1F)
+        if fn in layer_bases and len(args) == 1 and args[0].isdigit():
+            return layer_bases[fn] | (int(args[0]) & 0x1F)
 
-    # Layer-Tap: LT(n, KC_xxx) or LTn(KC_xxx)
-    m = re.fullmatch(r"LT\((\d+)\s*,\s*([^)]+)\)", s)
-    if m:
-        layer = int(m.group(1))
-        inner = resolve_keycode(m.group(2), table)
-        return table.get("QK_LAYER_TAP", 0x4000) | ((layer & 0x0F) << 8) | (inner & 0xFF)
+        # Layer-Mod: LM(layer, mod)
+        if fn == "LM" and len(args) == 2 and args[0].isdigit():
+            layer = int(args[0]) & 0x0F
+            mod = parse_mod_expr(args[1])
+            return table.get("QK_LAYER_MOD", 0x5000) | (layer << 5) | mod
 
-    # Mod-Tap: LCTL_T(kc), LCG_T(kc), MT(mod, kc), etc.
-    m = re.fullmatch(r"([A-Z]+)_T\(([^)]+)\)", s)
-    if m and m.group(1) in MOD_MASKS:
-        mod = MOD_MASKS[m.group(1)]
-        inner = resolve_keycode(m.group(2), table)
-        return table.get("QK_MOD_TAP", 0x2000) | ((mod & 0x1F) << 8) | (inner & 0xFF)
+        # One-Shot Modifier: OSM(mod)
+        if fn == "OSM" and len(args) == 1:
+            mod = parse_mod_expr(args[0])
+            return table.get("QK_ONE_SHOT_MOD", 0x52A0) | mod
 
-    # Mod wrappers: LCTL(kc), LGUI(kc), C(kc), S(kc), etc.
-    m = re.fullmatch(r"([A-Z]+)\(([^)]+)\)", s)
-    if m and m.group(1) in MOD_MASKS:
-        mod = MOD_MASKS[m.group(1)]
-        inner = resolve_keycode(m.group(2), table)
-        return ((mod & 0x1F) << 8) | (inner & 0xFF)
+        # Layer-Tap: LT(n, kc) or LTn(kc)
+        if fn == "LT" and len(args) == 2 and args[0].isdigit():
+            layer = int(args[0])
+            inner = resolve_keycode(args[1], table)
+            if inner > 0xFF:
+                raise ValueError(f"LT() requires basic 8-bit inner keycode, got 0x{inner:04X} in {s!r}")
+            return table.get("QK_LAYER_TAP", 0x4000) | ((layer & 0x0F) << 8) | inner
+        lt_short = re.fullmatch(r"LT(\d+)", fn)
+        if lt_short and len(args) == 1:
+            layer = int(lt_short.group(1))
+            inner = resolve_keycode(args[0], table)
+            if inner > 0xFF:
+                raise ValueError(f"{fn}() requires basic 8-bit inner keycode, got 0x{inner:04X} in {s!r}")
+            return table.get("QK_LAYER_TAP", 0x4000) | ((layer & 0x0F) << 8) | inner
+
+        # Mod-Tap: MT(mod_expr, kc)
+        if fn == "MT" and len(args) == 2:
+            mod = parse_mod_expr(args[0])
+            inner = resolve_keycode(args[1], table)
+            if inner > 0xFF:
+                raise ValueError(f"MT() requires basic 8-bit inner keycode, got 0x{inner:04X} in {s!r}")
+            return table.get("QK_MOD_TAP", 0x2000) | ((mod & 0x1F) << 8) | inner
+
+        # Mod-Tap shorthand: LCTL_T(kc), SFT_T(kc), CTL_T(kc), C_S_T(kc), ALL_T(kc), etc.
+        if fn.endswith("_T") and len(args) == 1:
+            mod_name = fn[:-2]
+            if mod_name in MOD_MASKS:
+                mod = MOD_MASKS[mod_name]
+                inner = resolve_keycode(args[0], table)
+                if inner > 0xFF:
+                    raise ValueError(f"{fn}() requires basic 8-bit inner keycode, got 0x{inner:04X} in {s!r}")
+                return table.get("QK_MOD_TAP", 0x2000) | ((mod & 0x1F) << 8) | inner
+
+        # Recursive mod wrappers: LCTL(kc), LCTL(LSFT(KC_C)), RCS(KC_TAB), etc.
+        if fn in MOD_MASKS and len(args) == 1:
+            outer_mod = MOD_MASKS[fn]
+            inner = resolve_keycode(args[0], table)
+            if inner <= 0x1FFF:
+                inner_mod = (inner >> 8) & 0x1F
+                if inner_mod != 0 and ((inner_mod & 0x10) != (outer_mod & 0x10)):
+                    raise ValueError(f"QMK 16-bit keycodes cannot mix left and right modifiers in {s!r}")
+                return (((outer_mod | inner_mod) & 0x1F) << 8) | (inner & 0xFF)
+            raise ValueError(f"Cannot wrap non-basic/quantum keycode 0x{inner:04X} in modifier {fn}: {s!r}")
 
     raise ValueError(f"Unknown keycode string in .vil profile: {s!r}")
 
@@ -280,6 +423,22 @@ def main() -> int:
             if rep[0] != 0 or got != want:
                 print(f"ERROR: QMK Setting QSID {qsid} mismatch: status={rep[0]} wrote=0x{want:X} read=0x{got:X}", file=sys.stderr)
                 return 1
+
+    # Warn explicitly if the .vil profile contains dynamic sections not flashed by this CLI tool
+    skipped_sections = []
+    for sec in ("macro", "tap_dance", "combo", "key_override"):
+        entries = profile.get(sec, [])
+        if any(e and e != ["KC_NO", "KC_NO", "KC_NO", "KC_NO", 0] and e != ["KC_NO", "KC_NO", "KC_NO", "KC_NO", "KC_NO"] for e in entries if isinstance(entries, list)):
+            skipped_sections.append(sec)
+    extra_settings = [k for k in (settings.keys() if isinstance(settings, dict) else []) if k != "21"]
+    if extra_settings:
+        skipped_sections.append(f"settings({','.join(sorted(extra_settings))})")
+    if skipped_sections:
+        print(
+            f"WARNING: CLI loader writes keymap/encoders/QSID 21 only; skipped non-empty sections: "
+            f"{', '.join(skipped_sections)} (use Vial GUI to import those).",
+            file=sys.stderr,
+        )
 
     settings_note = f" + {len(settings_expected)} QMK setting(s)" if settings_expected else ""
     print(

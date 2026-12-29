@@ -245,9 +245,9 @@ static void test_chrg_debounce_glitch_resets_counter(void) {
     assert(!battery_is_charging());
 }
 
-/* 9. Negative ADC sample clamping (-5, -32768 treated as 0) in init and runtime */
+/* 9. Negative ADC sample handling: invalid negative samples discarded without skewing denominator */
 static void test_negative_adc_sample_clamping(void) {
-    /* Init burst: all negative samples clamp to 0 */
+    /* Init burst: all negative samples leave cached_mv at 0 */
     mock_reset();
     mock_adc_push(-100); /* dummy */
     push_adc_n(-5, 10);
@@ -255,7 +255,7 @@ static void test_negative_adc_sample_clamping(void) {
     assert(battery_get_mv() == 0U);
     assert(battery_get_level_10() == 0U);
 
-    /* Runtime spread-spectrum: mixed negative + positive samples */
+    /* Runtime spread-spectrum: 5 negative errors + 5 valid 869 samples -> averages 5 valid samples = 869 (4200 mV) */
     push_adc_n(-5, 4);
     mock_adc_push(-32768);
     push_adc_n(869, 5);
@@ -263,17 +263,27 @@ static void test_negative_adc_sample_clamping(void) {
         mock_advance_ms(100);
         battery_task();
     }
-    /* sum = 5 * 869 = 4345 -> (4345 + 5) / 10 = 435 */
-    assert(battery_get_mv() == battery_adc_to_mv(435U));
+    assert(battery_get_mv() == battery_adc_to_mv(869U));
+    assert(battery_get_level_10() == 10U);
 
-    /* Runtime spread-spectrum: all negative clamps to 0 */
+    /* Regression (M2): 9 healthy 790 samples (3816 mV) + 1 transient -1 error must NOT drop below 3500 mV */
+    push_adc_n(790, 9);
+    mock_adc_push(-1);
+    for (int i = 0; i < 10; i++) {
+        mock_advance_ms(100);
+        battery_task();
+    }
+    assert(battery_get_mv() == battery_adc_to_mv(790U));
+    assert(battery_get_mv() >= 3800U);
+
+    /* Runtime spread-spectrum: all 10 negative errors preserve last valid cached_mv cleanly */
+    uint16_t prev_mv = battery_get_mv();
     push_adc_n(-1, 10);
     for (int i = 0; i < 10; i++) {
         mock_advance_ms(100);
         battery_task();
     }
-    assert(battery_get_mv() == 0U);
-    assert(battery_get_level_10() == 0U);
+    assert(battery_get_mv() == prev_mv);
 }
 
 /* 10. 12-bit ADC saturation at 4095 in both init burst and runtime task */

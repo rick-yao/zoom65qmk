@@ -70,6 +70,7 @@ typedef enum {
     BB_EVT_DFU_JUMP       = 0x0CU, /* arg0: 1=allowed/0=blocked, arg1: vbus */
     BB_EVT_SNAPSHOT       = 0x0DU, /* arg0: 1=ok/0=fail, arg1: reason */
     BB_EVT_FAULT          = 0x0EU, /* arg0: blackbox_fault_t, arg1: pc_lo16 */
+    BB_EVT_BT_RX_UNKNOWN  = 0x0FU, /* arg0: bt_conn_state_t, arg1: first 2 ASCII bytes */
 } blackbox_event_id_t;
 
 typedef struct __attribute__((packed)) {

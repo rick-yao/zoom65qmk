@@ -33,7 +33,7 @@ jobs:
         run: |
           bash -n tools/flash_and_backup.sh
           bash -n tools/setup_deps.sh
-          python3 -m py_compile tests/verify_binary.py tools/decode_blackbox.py
+          python3 -m py_compile tests/verify_binary.py tests/test_tools.py tools/decode_blackbox.py tools/load_vial_profile.py
 
       - name: Run all 8 C unit & integration test suites (ASan + UBSan)
         run: make test

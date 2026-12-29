@@ -9,6 +9,7 @@
 #define WEAR_LEVELING_EFL_FIRST_SECTOR 110
 #define WEAR_LEVELING_BACKING_SIZE 8192
 #define WEAR_LEVELING_LOGICAL_SIZE 4096
+#define BACKING_STORE_WRITE_SIZE 2
 
 /* Wireless/battery critical: QMK auto-defines NO_USB_STARTUP_CHECK with BLUETOOTH_ENABLE=yes
  * so protocol_pre_task() never blocks in while(USB_DRIVER.state == USB_SUSPENDED).

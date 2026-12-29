@@ -118,16 +118,19 @@ def check_vector_table(bin_path: Path, syms: Dict[str, Tuple[int, str]]) -> Tupl
         errors.append(f"Invalid initial MSP 0x{msp:08X} (expected 8-byte aligned in 0x20000001..0x20008000)")
 
     if (reset_vec & 1) != 1 or not (FLASH_BASE <= (reset_vec & ~1) < FLASH_MAX_SAFE):
-        errors.append(f"Invalid Reset_Handler 0x{reset_vec:08X} (expected Thumb address in 0x08000000..0x0801DFFF)")
+        errors.append(f"Invalid Reset_Handler 0x{reset_vec:08X} (expected Thumb address in 0x08000000..0x0801AFFF)")
 
     unhandled_addr = None
     unhandled_sym = has_symbol(syms, "_unhandled_exception")
     if unhandled_sym:
         unhandled_addr = syms[unhandled_sym][0] | 1
 
-    # AT32F415 vector offsets: (16 + IRQ) * 4; HardFault is exception #3 @ 0x0C
+    # AT32F415 vector offsets: (16 + IRQ) * 4; Faults are exceptions #3..#6 @ 0x0C..0x18
     required_irqs = [
         ("HardFault (Exc 3)", 0x0C),
+        ("MemManage (Exc 4)", 0x10),
+        ("BusFault (Exc 5)", 0x14),
+        ("UsageFault (Exc 6)", 0x18),
         ("TMR1_OVF (IRQ 25)", 0xA4),
         ("USART2 (IRQ 38)", 0xD8),
         ("OTGFS1 (IRQ 67)", 0x14C),

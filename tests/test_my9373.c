@@ -167,9 +167,10 @@ static void test_led_to_rc(void) {
     /* Key indicator LEDs used by zoom65_v2_wireless.c */
     my9373_rc_t rc;
     assert(my9373_led_to_rc(31, &rc) && rc.row == 2 && rc.col == 0); /* Caps Lock */
-    assert(my9373_led_to_rc(46, &rc) && rc.row == 3 && rc.col == 2); /* Z (BT1) */
-    assert(my9373_led_to_rc(47, &rc) && rc.row == 3 && rc.col == 3); /* X (BT2) */
-    assert(my9373_led_to_rc(48, &rc) && rc.row == 3 && rc.col == 4); /* C (BT3) */
+    assert(my9373_led_to_rc(46, &rc) && rc.row == 3 && rc.col == 2); /* ISO Left-Shift extra */
+    assert(my9373_led_to_rc(47, &rc) && rc.row == 3 && rc.col == 3); /* Z (BT1) */
+    assert(my9373_led_to_rc(48, &rc) && rc.row == 3 && rc.col == 4); /* X (BT2) */
+    assert(my9373_led_to_rc(49, &rc) && rc.row == 3 && rc.col == 5); /* C (BT3) */
 
     /* Number row 1..0 (indices 1..10 -> Row 0, Col 1..10) for battery check display */
     for (uint8_t col = 1; col <= 10; col++) {

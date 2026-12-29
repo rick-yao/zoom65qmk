@@ -151,10 +151,17 @@ bool bt_parser_feed_line(bt_parser_state_t *st, const char *line) {
         return true;
     }
 
-    if (slice_equals(start, len, "ERROR") || slice_starts_with(start, len, "ERROR:")) {
+    if (slice_equals(start, len, "ERROR")) {
         st->last_error = true;
         st->last_ok    = false;
         return true;
+    }
+    if (slice_starts_with(start, len, "ERROR:")) {
+        /* Record error flag but continue scanning the remainder of the line in case
+         * an async token like "+EVENT:0010" or "+LEDPAGE:02" was glued onto "ERROR:". */
+        st->last_error = true;
+        st->last_ok    = false;
+        matched        = true;
     }
 
     if (slice_contains(start, len, "System is up")) {

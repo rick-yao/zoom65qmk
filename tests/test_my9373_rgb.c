@@ -92,6 +92,9 @@ static void test_init_usb_por_sequence(void) {
            (AT32_TMR_CTRL1_PRBEN | AT32_TMR_CTRL1_OCMEN | AT32_TMR_CTRL1_TMREN));
     assert((AT32_TMR1->BRK & AT32_TMR_BRK_OEN) != 0U);
     assert(g_mock.tmr1_irq_enabled && g_mock.tmr1_irq_prio == 6U);
+    /* NVIC IRQ 25 must be cleared and enabled strictly AFTER the 8 POR LE pulses complete (H4) */
+    assert(g_mock.tmr1_irq_clear_count >= 1U);
+    assert(g_mock.tmr1_irq_enable_le_count == 8U);
 
     /* Sync POR zero frame: pre-config latch (1) + config LE (1) + 5 row LEs + post-zero latch (1) = 8,
      * and 2 * 5 = 10 rising SCK edges across the two global latches! */
@@ -240,9 +243,11 @@ static void test_power_off_and_recovery(void) {
     rgb_matrix_driver.set_color(60, 0x10, 0x20, 0x30);
 
     /* Power OFF */
+    uint32_t clears_before_off = g_mock.tmr1_irq_clear_count;
     my9373_set_power(false);
     assert(g_mock.lock_depth == 0);
     assert(!g_mock.tmr1_irq_enabled);
+    assert(g_mock.tmr1_irq_clear_count == clears_before_off + 1U);
     assert(AT32_TMR1->CTRL1 == 0U);
     assert(AT32_TMR1->IDEN == 0U);
     assert(AT32_TMR1->BRK == 0U);

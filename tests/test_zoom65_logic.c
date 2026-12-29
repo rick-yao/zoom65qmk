@@ -332,10 +332,18 @@ static void test_bt_pairing_blink_and_rm_togg(void) {
     rgb_matrix_indicators_kb();
     assert(g_mock.rgb_leds[47][0] == 0 && g_mock.rgb_leds[47][1] == 0 && g_mock.rgb_leds[47][2] == 0);
 
-    /* User presses RM_TOGG during temp override -> returns true for QMK & relinquishes temp flag */
-    assert(send_key(RM_TOGG, true));
+    /* User presses RM_TOGG during temp override -> MUST enable RGB permanently and return false
+     * so QMK's process_rgb_matrix() does NOT XOR rgb_matrix_config.enable back to 0! (Regression H2) */
+    uint32_t ee_en_before = g_mock.rgb_enable_eeprom_count;
+    bool     pass_to_qmk  = send_key(RM_TOGG, true);
+    assert(!pass_to_qmk);
+    if (pass_to_qmk) {
+        g_mock.rgb_enabled = !g_mock.rgb_enabled;
+    }
+    assert(g_mock.rgb_enable_eeprom_count == ee_en_before + 1U);
+    assert(rgb_matrix_is_enabled());
 
-    /* End pairing -> RGB stays ON because user took control via RM_TOGG */
+    /* End pairing -> RGB stays ON because user explicitly enabled backlight via RM_TOGG */
     mock_uart_push_rx_str("+EVENT:04\r\n");
     bluetooth_task();
     housekeeping_task_kb();
@@ -497,6 +505,133 @@ static void test_eeconfig_init_mac_default_preserves_flags(void) {
     assert((keymap_config.raw & 0x1400U) == 0x1400U);
 }
 
+/* 15. Regression (H1): USB PC Sleep preserves USB lock, does NOT reconnect BT, keeps RGB off & wakeup working,
+ *     and physically unplugging from a sleeping PC DOES release USB lock & reconnect BT! */
+static void test_usb_pc_sleep_preserves_lock_and_unplug_while_sleeping(void) {
+    boot_full_system(true, USB_ACTIVE, 869, false);
+    finish_bt_init(false);
+
+    /* User manually locks USB */
+    assert(!send_key(KC_OUT_USB, true));
+    assert(connection_get_host_raw() == CONNECTION_HOST_USB);
+    mock_uart_clear_tx();
+
+    /* Mac/PC sleeps: VBUS still HIGH, USB_DRIVER.state -> USB_SUSPENDED */
+    USBD1.state  = USB_SUSPENDED;
+    USBD1.status = 2U;
+    housekeeping_task_kb();
+
+    /* Must NOT drop USB lock or trigger BT reconnect while cable is still plugged! */
+    assert(connection_get_host_raw() == CONNECTION_HOST_USB);
+    assert(!uart_tx_contains("AT+KEYBOARD="));
+    assert(g_mock.pin_level[B2] == 0U);
+
+    /* Even if BT happens to report connected in background, RGB stays OFF & Remote Wakeup works! */
+    mock_uart_push_rx_str("+EVENT:0004\r\n");
+    bluetooth_task();
+    housekeeping_task_kb();
+    assert(g_mock.pin_level[B2] == 0U);
+    assert(send_key(KC_E, true));
+    assert(g_mock.usb_wakeup_count == 1U);
+
+    /* Now physically unplug cable while PC is STILL asleep (VBUS 1 -> 0) -> MUST exit USB lock & reconnect BT! */
+    mock_uart_push_rx_str("+EVENT:0010\r\n");
+    bluetooth_task();
+    mock_uart_clear_tx();
+    g_mock.pin_level[A9] = 0U;
+    housekeeping_task_kb();
+    assert(connection_get_host_raw() == CONNECTION_HOST_AUTO);
+    assert(uart_tx_contains("AT+KEYBOARD=1\r\n"));
+}
+
+/* 16. Regression (H3): Keypress within 800 ms of KC_BT_SLEEP cancels deferred AT+DEEPSLEEP */
+static void test_bt_sleep_cancel_within_800ms(void) {
+    boot_full_system(false, USB_SUSPENDED, 869, false);
+    finish_bt_init(true);
+    mock_uart_clear_tx();
+
+    assert(!send_key(KC_BT_SLEEP, true));
+    assert(g_mock.pin_level[B2] == 0U);
+
+    /* 200 ms later, user presses a normal key -> wakes RGB & cancels deferred deepsleep! */
+    mock_advance_ms(200);
+    bluetooth_task();
+    assert(send_key(KC_E, true));
+    housekeeping_task_kb();
+    assert(g_mock.pin_level[B2] == 1U);
+    mock_uart_clear_tx();
+
+    /* Advance past 800 ms -> AT+DEEPSLEEP MUST NOT fire, and BT reconnects instead */
+    mock_advance_ms(700);
+    bluetooth_task();
+    assert(!uart_tx_contains("AT+DEEPSLEEP\r\n"));
+    assert(bt_uart_get_state() != BT_STATE_SLEEP);
+}
+
+/* 17. Regression (M1 & M4): Overlapping BT host keys & OS shortcuts isolate properly */
+static void test_overlapping_bt_and_os_keys(void) {
+    boot_full_system(true, USB_ACTIVE, 869, false);
+    finish_bt_init(false);
+
+    /* M1: Hold BT1, press BT2, release BT1, continue holding BT2 3s -> BT2 pairing triggers! */
+    assert(!send_key(KC_BT_HOST1, true));
+    mock_advance_ms(100);
+    assert(!send_key(KC_BT_HOST2, true));
+    mock_advance_ms(50);
+    assert(!send_key(KC_BT_HOST1, false));
+    mock_advance_ms(3000);
+    housekeeping_task_kb();
+    assert(bt_uart_get_state() == BT_STATE_PAIRING);
+    assert(bt_uart_get_channel() == 2U);
+    assert(!send_key(KC_BT_HOST2, false));
+
+    /* M4: Hold KC_ZOOM_MCTL, press KC_ZOOM_LPAD, release MCTL -> LPAD stays registered until LPAD released */
+    assert(!send_key(KC_MAC_MODE, true));
+    g_mock.key_reg_count   = 0;
+    g_mock.key_unreg_count = 0;
+
+    assert(!send_key(KC_ZOOM_MCTL, true));
+    assert(!send_key(KC_ZOOM_LPAD, true));
+    assert(g_mock.key_unreg_count == 1U && g_mock.key_unreg[0] == KC_MISSION_CONTROL);
+    assert(!send_key(KC_ZOOM_MCTL, false));
+    assert(g_mock.key_unreg_count == 1U); /* LPAD still held! */
+    assert(!send_key(KC_ZOOM_LPAD, false));
+    assert(g_mock.key_unreg_count == 2U && g_mock.key_unreg[1] == KC_LAUNCHPAD);
+}
+
+/* 18. Timer 16-bit & 32-bit wraparound boundary checks for 3s holds and 1.5s host indicator */
+static void test_timer_wraparound_boundaries(void) {
+    boot_full_system(true, USB_ACTIVE, 869, false);
+    finish_bt_init(false);
+
+    /* 16-bit wraparound across 65535 -> 0 during 3s BT hold & DFU hold */
+    g_mock.now_ms = 65000U;
+    assert(!send_key(KC_BT_HOST3, true));
+    mock_advance_ms(2999U);
+    housekeeping_task_kb();
+    assert(bt_uart_get_state() != BT_STATE_PAIRING);
+    mock_advance_ms(1U);
+    housekeeping_task_kb();
+    assert(bt_uart_get_state() == BT_STATE_PAIRING && bt_uart_get_channel() == 3U);
+    assert(!send_key(KC_BT_HOST3, false));
+    mock_uart_push_rx_str("+EVENT:0004\r\n");
+    bluetooth_task();
+
+    /* 32-bit wraparound across 0xFFFFFFFF -> 0 for 1.5s host indicator */
+    g_mock.rgb_enabled = false;
+    housekeeping_task_kb();
+    g_mock.now_ms = 0xFFFFFC00U;
+    assert(!send_key(KC_OUT_USB, true));
+    housekeeping_task_kb(); /* powers on MY9373 (+2 ms POR wait) */
+    assert(rgb_matrix_is_enabled());
+    mock_advance_ms(1497U); /* total 1499 ms */
+    housekeeping_task_kb();
+    assert(rgb_matrix_is_enabled());
+    mock_advance_ms(1U); /* total 1500 ms */
+    housekeeping_task_kb();
+    assert(!rgb_matrix_is_enabled());
+}
+
 int main(void) {
     test_boot_modes_usb_charger_battery();
     test_usb_hot_unplug_auto_fallback();
@@ -512,6 +647,10 @@ int main(void) {
     test_usb_pc_sleep_and_remote_wakeup();
     test_caps_lock_indicator();
     test_eeconfig_init_mac_default_preserves_flags();
-    printf("test_zoom65_logic: ALL 14 INTEGRATION TESTS PASSED\n");
+    test_usb_pc_sleep_preserves_lock_and_unplug_while_sleeping();
+    test_bt_sleep_cancel_within_800ms();
+    test_overlapping_bt_and_os_keys();
+    test_timer_wraparound_boundaries();
+    printf("test_zoom65_logic: ALL 18 INTEGRATION TESTS PASSED\n");
     return 0;
 }

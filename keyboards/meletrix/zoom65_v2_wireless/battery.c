@@ -45,10 +45,11 @@ static bool     chrg_debounced    = false;
 static uint8_t  chrg_debounce_cnt = 0;
 
 #ifndef ZOOM65_HOST_TEST
-static uint32_t adc_timer      = 0;
-static uint32_t chrg_timer     = 0;
-static uint32_t adc_accum_sum  = 0;
-static uint8_t  adc_accum_cnt  = 0;
+static uint32_t adc_timer       = 0;
+static uint32_t chrg_timer      = 0;
+static uint32_t adc_accum_sum   = 0;
+static uint8_t  adc_accum_cnt   = 0;
+static uint8_t  adc_valid_cnt   = 0;
 #endif
 
 uint16_t battery_adc_to_mv(uint16_t adc_raw) {
@@ -104,8 +105,12 @@ static void battery_update_chrg_debounce(bool raw_charging) {
 }
 
 #ifndef ZOOM65_HOST_TEST
-static void battery_publish_accum(uint32_t sum) {
-    uint32_t scaled = ((sum << ZOOM65_ADC_TO_12BIT_SHIFT) + (BATTERY_ADC_SAMPLES / 2U)) / BATTERY_ADC_SAMPLES;
+static void battery_publish_accum(uint32_t sum, uint8_t valid_cnt) {
+    if (valid_cnt == 0U) {
+        /* All ADC reads in this window returned negative error; preserve last valid reading. */
+        return;
+    }
+    uint32_t scaled = ((sum << ZOOM65_ADC_TO_12BIT_SHIFT) + (valid_cnt / 2U)) / valid_cnt;
     if (scaled > 4095U) {
         scaled = 4095U;
     }
@@ -124,25 +129,29 @@ static void battery_sample_burst_init(void) {
     /* Discard 1 dummy conversion so ADC1 stabilizes after power-up on the 6:1 divider */
     (void)adc_read(mux);
 
-    uint32_t sum = 0;
+    uint32_t sum       = 0;
+    uint8_t  valid_cnt = 0;
     for (uint8_t i = 0; i < BATTERY_ADC_SAMPLES; i++) {
         int16_t sample = adc_read(mux);
-        if (sample > 0) {
+        if (sample >= 0) {
             sum += (uint32_t)sample;
+            valid_cnt++;
         }
     }
-    battery_publish_accum(sum);
+    battery_publish_accum(sum, valid_cnt);
 }
 
 static void battery_sample_step(void) {
     int16_t sample = adc_read(pinToMux(ZOOM65_BAT_ADC_PIN));
-    if (sample > 0) {
+    if (sample >= 0) {
         adc_accum_sum += (uint32_t)sample;
+        adc_valid_cnt++;
     }
     if (++adc_accum_cnt >= BATTERY_ADC_SAMPLES) {
-        battery_publish_accum(adc_accum_sum);
+        battery_publish_accum(adc_accum_sum, adc_valid_cnt);
         adc_accum_sum = 0U;
         adc_accum_cnt = 0U;
+        adc_valid_cnt = 0U;
     }
 }
 #endif /* ZOOM65_HOST_TEST */
@@ -156,6 +165,7 @@ void battery_init(void) {
 #ifndef ZOOM65_HOST_TEST
     adc_accum_sum = 0;
     adc_accum_cnt = 0;
+    adc_valid_cnt = 0;
 
     /* Configure PA9 (VBUS), PA0 (CHRG#), and PC3 (ADC1_IN13) under system lock to avoid
      * GPIOA/GPIOC CFGLR/CFGHR RMW races with any active ISR. */

@@ -878,6 +878,142 @@ static void test_rx_drain_edge_cases(void) {
     assert(bluetooth_keyboard_leds() == 0x0AU);
 }
 
+/* 20. Regression (C3): interrupting a 10 ms PC2 wake pulse MUST NEVER leave PC2 stuck LOW */
+static void test_wake_pulse_interruption_never_sticks_pc2_low(void) {
+    /* Sub-case A: switch channel 5 ms into PC2 wake pulse -> completes wake & targets new channel */
+    init_to_done("Connected\r\n");
+    bt_uart_enter_deepsleep();
+    mock_advance_ms(800);
+    bluetooth_task();
+    assert(bt_uart_get_state() == BT_STATE_SLEEP);
+
+    mock_uart_clear_tx();
+    bt_uart_select_and_connect(1);
+    assert(g_mock.pin_level[C2] == 0U);
+    mock_advance_ms(5);
+    bluetooth_task();
+    bt_uart_select_and_connect(2); /* interrupt mid-pulse */
+    assert(g_mock.pin_level[C2] == 0U);
+    assert(bt_uart_get_channel() == 2U);
+
+    mock_advance_ms(5); /* total 10 ms -> PC2 MUST go HIGH */
+    bluetooth_task();
+    assert(g_mock.pin_level[C2] == 1U);
+    mock_advance_ms(250);
+    bluetooth_task();
+    assert(tx_equals_str("AT+KEYBOARD=2\r\n"));
+    mock_uart_clear_tx();
+    mock_advance_ms(40);
+    bluetooth_task();
+    assert(tx_equals_str("AT+CONN=3\r\n"));
+
+    /* Sub-case B: disconnect 5 ms into PC2 wake pulse -> releases PC2 HIGH immediately */
+    bt_uart_enter_deepsleep();
+    mock_advance_ms(800);
+    bluetooth_task();
+    bt_uart_select_and_connect(1);
+    assert(g_mock.pin_level[C2] == 0U);
+    mock_advance_ms(5);
+    bt_uart_disconnect();
+    assert(g_mock.pin_level[C2] == 1U);
+
+    /* Sub-case C: enter_deepsleep 5 ms into PC2 wake pulse -> releases PC2 HIGH immediately */
+    bt_uart_enter_deepsleep();
+    mock_advance_ms(800);
+    bluetooth_task();
+    bt_uart_start_pairing(3);
+    assert(g_mock.pin_level[C2] == 0U);
+    mock_advance_ms(5);
+    bt_uart_enter_deepsleep();
+    assert(g_mock.pin_level[C2] == 1U);
+}
+
+/* 21. Regression (H5): late "System is up" cancels deferred cmd & disconnect/sleep during init */
+static void test_reinit_cancels_deferred_and_pending_disconnect_sleep(void) {
+    /* Sub-case A: late "System is up" cancels pending AT+DISCOVER=2 so init is never interleaved */
+    init_to_done("Disconnect\r\n");
+    bt_uart_start_pairing(1);
+    mock_uart_clear_tx();
+
+    mock_advance_ms(10);
+    mock_uart_push_rx_str("System is up\r\n");
+    bluetooth_task();
+    assert(tx_equals_str("AT\r\n"));
+
+    mock_uart_clear_tx();
+    mock_advance_ms(30); /* 40 ms since start_pairing -> MUST NOT fire AT+DISCOVER=2! */
+    bluetooth_task();
+    assert(g_mock.uart_tx_len == 0U);
+
+    /* Sub-case B: bt_uart_disconnect() during BT_INIT_* cancels boot reconnect & does not TX mid-init */
+    mock_reset();
+    bluetooth_init();
+    bt_uart_request_boot_reconnect();
+    mock_uart_clear_tx();
+    bt_uart_disconnect();
+    assert(g_mock.uart_tx_len == 0U);
+
+    mock_uart_push_rx_str("System is up\r\n");
+    bluetooth_task();
+    for (size_t i = 0; i < 6; i++) {
+        mock_uart_clear_tx();
+        mock_uart_push_rx_str("OK\r\n");
+        mock_advance_ms(40);
+        bluetooth_task();
+        bluetooth_task();
+    }
+    mock_uart_clear_tx();
+    mock_uart_push_rx_str("Connected\r\nOK\r\n");
+    mock_advance_ms(40);
+    bluetooth_task();
+    /* Pending disconnect runs right after BT_INIT_DONE instead of boot reconnect */
+    assert(tx_equals_str("AT+DISCONN\r\n"));
+    assert(bt_uart_get_state() == BT_STATE_DISCONNECTED);
+
+    /* Sub-case C: bt_uart_enter_deepsleep() during BT_INIT_* executes cleanly after BT_INIT_DONE */
+    mock_reset();
+    bluetooth_init();
+    bt_uart_request_boot_reconnect();
+    mock_uart_clear_tx();
+    bt_uart_enter_deepsleep();
+    assert(g_mock.uart_tx_len == 0U);
+    assert(bt_uart_is_sleep_pending());
+
+    mock_uart_push_rx_str("System is up\r\n");
+    bluetooth_task();
+    for (size_t i = 0; i < 6; i++) {
+        mock_uart_clear_tx();
+        mock_uart_push_rx_str("OK\r\n");
+        mock_advance_ms(40);
+        bluetooth_task();
+        bluetooth_task();
+    }
+    mock_uart_clear_tx();
+    mock_uart_push_rx_str("Disconnect\r\nOK\r\n");
+    mock_advance_ms(40);
+    bluetooth_task();
+    assert(tx_equals_str("AT+DISCONN\r\n"));
+    mock_uart_clear_tx();
+    mock_advance_ms(800);
+    bluetooth_task();
+    assert(tx_equals_str("AT+DEEPSLEEP\r\n"));
+    assert(bt_uart_get_state() == BT_STATE_SLEEP);
+}
+
+/* 22. Regression (M3): self-healing AT+CONN? probe checks keys[1..5] when keys[0]==0 */
+static void test_self_healing_probe_all_key_slots(void) {
+    init_to_done("Disconnect\r\n");
+    bt_uart_start_pairing(1);
+    mock_advance_ms(40);
+    bluetooth_task(); /* sends AT+DISCOVER=2 */
+    mock_uart_clear_tx();
+
+    mock_advance_ms(1600);
+    report_keyboard_t rep = {.mods = 0x00, .reserved = 0x00, .keys = {0x00, 0x04, 0, 0, 0, 0}};
+    bluetooth_send_keyboard(&rep);
+    assert(tx_equals_str("AT+CONN?\r\n"));
+}
+
 int main(void) {
     test_init_gpio_uart_and_wake_pulse();
     test_init_early_system_is_up();
@@ -898,6 +1034,9 @@ int main(void) {
     test_disconnect_cancels_deferred();
     test_invalid_channel_rejection();
     test_rx_drain_edge_cases();
-    printf("test_bt_uart: ALL 19 TESTS PASSED\n");
+    test_wake_pulse_interruption_never_sticks_pc2_low();
+    test_reinit_cancels_deferred_and_pending_disconnect_sleep();
+    test_self_healing_probe_all_key_slots();
+    printf("test_bt_uart: ALL 22 TESTS PASSED\n");
     return 0;
 }

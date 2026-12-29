@@ -12,5 +12,7 @@ void            bt_uart_start_pairing(uint8_t channel);
 void            bt_uart_request_boot_reconnect(void);
 void            bt_uart_disconnect(void);
 void            bt_uart_enter_deepsleep(void);
+void            bt_uart_cancel_deepsleep(void);
+bool            bt_uart_is_sleep_pending(void);
 bt_conn_state_t bt_uart_get_state(void);
 uint8_t         bt_uart_get_channel(void);
