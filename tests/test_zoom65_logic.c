@@ -482,12 +482,30 @@ static void test_usb_pc_sleep_and_remote_wakeup(void) {
     assert(g_mock.pin_level[B2] == 1U);
 }
 
-/* 13. Caps Lock LED 31 white indicator */
+/* 13. Caps Lock LED 31 solid red indicator (works with RGB backlight both ON and OFF) */
 static void test_caps_lock_indicator(void) {
     boot_full_system(true, USB_ACTIVE, 869, false);
     g_mock.host_leds.caps_lock = true;
     rgb_matrix_indicators_kb();
-    assert(g_mock.rgb_leds[31][0] == 255 && g_mock.rgb_leds[31][1] == 255 && g_mock.rgb_leds[31][2] == 255);
+    assert(g_mock.rgb_leds[31][0] == 255 && g_mock.rgb_leds[31][1] == 0 && g_mock.rgb_leds[31][2] == 0);
+
+    /* When normal RGB backlight is OFF, Caps Lock ON must temporarily power RGB and light ONLY LED 31 Red */
+    g_mock.host_leds.caps_lock = false;
+    g_mock.rgb_enabled         = false;
+    housekeeping_task_kb();
+    assert(!rgb_matrix_is_enabled() && g_mock.pin_level[B2] == 0U);
+
+    g_mock.host_leds.caps_lock = true;
+    housekeeping_task_kb();
+    assert(rgb_matrix_is_enabled() && g_mock.pin_level[B2] == 1U);
+    rgb_matrix_indicators_kb();
+    assert(g_mock.rgb_leds[0][0] == 0 && g_mock.rgb_leds[0][1] == 0 && g_mock.rgb_leds[0][2] == 0);
+    assert(g_mock.rgb_leds[31][0] == 255 && g_mock.rgb_leds[31][1] == 0 && g_mock.rgb_leds[31][2] == 0);
+
+    /* When Caps Lock turns OFF, RGB returns OFF and cuts PB2 cleanly */
+    g_mock.host_leds.caps_lock = false;
+    housekeeping_task_kb();
+    assert(!rgb_matrix_is_enabled() && g_mock.pin_level[B2] == 0U);
 }
 
 /* 14. Fresh EEPROM init defaults to Mac mode while preserving existing QMK flags */
@@ -501,7 +519,7 @@ static void test_eeconfig_init_mac_default_preserves_flags(void) {
     eeconfig_init_kb();
     assert(keymap_config.swap_lalt_lgui == true);
     assert(keymap_config.swap_ralt_rgui == true);
-    assert(keymap_config.nkro == true);
+    assert(keymap_config.nkro == false);
     assert((keymap_config.raw & 0x1400U) == 0x1400U);
 }
 
@@ -684,7 +702,7 @@ static void test_via_upgrade_preserves_keymap_config(void) {
     keyboard_post_init_kb();
     assert(keymap_config.swap_lalt_lgui == true);
     assert(keymap_config.swap_ralt_rgui == true);
-    assert(keymap_config.nkro == true);
+    assert(keymap_config.nkro == false);
 }
 
 int main(void) {

@@ -18,9 +18,10 @@
 #    define NO_USB_STARTUP_CHECK
 #endif
 
-/* Enable full N-Key Rollover (NKRO) by default on USB wired mode.
- * (Automatically falls back to 6KRO in BIOS/Boot Protocol and in Bluetooth mode.) */
-#define NKRO_DEFAULT_ON true
+/* Default to standard 6KRO on USB wired mode (NKRO remains compiled in and toggleable via Vial).
+ * Standard 6KRO ensures macOS native Caps Lock short-tap (input source switch) vs long-press works
+ * cleanly without the macOS + QMK NKRO Caps Lock conflict. */
+#define NKRO_DEFAULT_ON false
 
 /* Support 6 dynamic keymap layers matching stock firmware */
 #define DYNAMIC_KEYMAP_LAYER_COUNT 6

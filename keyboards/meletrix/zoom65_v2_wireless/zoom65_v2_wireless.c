@@ -81,15 +81,15 @@ static void zoom65_set_os_mode(bool mac_mode) {
 
 void eeconfig_init_kb(void) {
     /* Read defaults written by eeconfig_init_quantum() first so oneshot_enable / autocorrect_enable
-     * are preserved, then default fresh EEPROM to Mac layout + USB NKRO ON
-     * (Vial's qmk_settings_reset() clears keymap_config.raw = 0, overriding NKRO_DEFAULT_ON). */
+     * are preserved, then default fresh EEPROM to Mac layout + standard 6KRO (NKRO OFF, avoiding
+     * macOS Caps Lock input-source switch conflicts; users can still enable NKRO in Vial if needed). */
 #ifdef VIA_ENABLE
     restore_keymap_after_via_reset = false;
 #endif
     eeconfig_read_keymap(&keymap_config);
     keymap_config.swap_lalt_lgui = true;
     keymap_config.swap_ralt_rgui = true;
-    keymap_config.nkro           = true;
+    keymap_config.nkro           = false;
     eeconfig_update_keymap(&keymap_config);
     eeconfig_init_user();
 }
@@ -218,10 +218,11 @@ void housekeeping_task_kb(void) {
         host_indicator_active = false;
     }
 
-    /* Allow Lamp Test, Battery/Status Check (Fn+B), Host Switch flash, and BT Pairing blink
-     * to light up cleanly even when the user has turned off normal RGB backlighting (RM_TOGG off). */
+    /* Allow Lamp Test, Battery/Status Check (Fn+B), Host Switch flash, BT Pairing blink,
+     * and Caps Lock indicator to light up cleanly even when normal RGB backlighting is OFF. */
     bool indicator_active = (lamp_test_stage != 0U) || bat_check_active || host_indicator_active ||
-                            (bt_uart_get_state() == BT_STATE_PAIRING);
+                            (bt_uart_get_state() == BT_STATE_PAIRING) ||
+                            host_keyboard_led_state().caps_lock;
     bool usb_pc_asleep    = zoom65_is_usb_pc_asleep();
 
     if (indicator_active && !low_bat_rgb_cutoff && !bt_sleep_rgb_off && !usb_pc_asleep) {
@@ -479,9 +480,9 @@ bool rgb_matrix_indicators_kb(void) {
         rgb_matrix_set_color_all(0, 0, 0);
     }
 
-    /* Caps Lock indicator on Caps Lock key (LED index 31 -> Row 2, Col 0) */
+    /* Caps Lock indicator on Caps Lock key (LED index 31 -> Row 2, Col 0): solid Red */
     if (host_keyboard_led_state().caps_lock) {
-        rgb_matrix_set_color(ZOOM65_LED_CAPS, 255, 255, 255);
+        rgb_matrix_set_color(ZOOM65_LED_CAPS, 255, 0, 0);
     }
 
     /* Battery percentage indicator on number keys 1..0 (LED indices 1..10) when holding KC_BAT_CHECK */
