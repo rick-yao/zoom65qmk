@@ -36,6 +36,7 @@ def test_load_vial_profile() -> None:
             "KC_ESC": 0x0029,
             "KC_TAB": 0x002B,
             "KC_SPC": 0x002C,
+            "KC_CAPS": 0x0039,
             "RM_TOGG": 0x7842,
             "RGB_TOG": 0x7842,
             "QK_MOD_TAP": 0x2000,
@@ -57,6 +58,7 @@ def test_load_vial_profile() -> None:
     assert lvp.resolve_keycode("RCS(KC_TAB)", table) == ((0x13 << 8) | table["KC_TAB"])
 
     # Standard Vial Mod-Tap, Layer-Tap, Layer-Mod, OSM, Tap Dance, Macro, legacy RGB
+    assert lvp.resolve_keycode("LCTL_T(KC_CAPS)", table) == (0x2000 | (0x01 << 8) | table["KC_CAPS"])
     assert lvp.resolve_keycode("MT(MOD_LCTL, KC_ESC)", table) == (0x2000 | (0x01 << 8) | table["KC_ESC"])
     assert lvp.resolve_keycode("MT(MOD_LCTL | MOD_LSFT, KC_ESC)", table) == (0x2000 | (0x03 << 8) | table["KC_ESC"])
     assert lvp.resolve_keycode("SFT_T(KC_SPC)", table) == (0x2000 | (0x02 << 8) | table["KC_SPC"])
@@ -72,6 +74,24 @@ def test_load_vial_profile() -> None:
     assert lvp.resolve_keycode("M15", table) == 0x770F
     assert lvp.resolve_keycode("RGB_TOG", table) == table["RM_TOGG"]
     assert lvp.resolve_keycode(-1, table) == 0
+
+    # QMK Settings encoding & decoding (including 1-byte bitsetting replies with echoed qsid_lo in byte 2)
+    pkt22, val22 = lvp.encode_qmk_setting(22, 1)
+    assert val22 == 1 and pkt22[:5] == bytes([0xFE, 0x0B, 22, 0, 1]) and len(pkt22) == 32
+    assert lvp.decode_qmk_setting(22, bytes([0x00, 0x01, 0x16, 0x00]).ljust(32, b"\x00")) == (0, 1)
+    assert lvp.decode_qmk_setting(22, bytes([0x00, 0x00, 0x16, 0x00]).ljust(32, b"\x00")) == (0, 0)
+
+    pkt25, val25 = lvp.encode_qmk_setting(25, 0)
+    assert val25 == 0 and pkt25[:6] == bytes([0xFE, 0x0B, 25, 0, 0, 0]) and len(pkt25) == 32
+    assert lvp.decode_qmk_setting(25, bytes([0x00, 0xC8, 0x00, 0x00]).ljust(32, b"\x00")) == (0, 200)
+
+    pkt19, val19 = lvp.encode_qmk_setting(19, 80)
+    assert val19 == 80 and pkt19[:6] == bytes([0xFE, 0x0B, 19, 0, 80, 0])
+    assert lvp.decode_qmk_setting(19, bytes([0x00, 0x50, 0x00, 0x00]).ljust(32, b"\x00")) == (0, 80)
+
+    pkt21, val21 = lvp.encode_qmk_setting(21, 12)
+    assert val21 == 12 and pkt21[:8] == bytes([0xFE, 0x0B, 21, 0, 12, 0, 0, 0])
+    assert lvp.decode_qmk_setting(21, bytes([0x00, 0x0C, 0x00, 0x00, 0x00]).ljust(32, b"\x00")) == (0, 12)
 
     # Mixing left + right modifiers in 16-bit keycode must raise ValueError
     try:

@@ -6,6 +6,8 @@ over USB Raw HID (without needing to open the Vial GUI or unlock the keyboard).
 Uses tools/zoom65_blackbox_hid raw-batch to send:
   - VIA id_dynamic_keymap_set_buffer (0x13) for all 6 layers (5x15 matrix)
   - Vial vial_set_encoder (0xFE 0x04) for all 6 layers (CCW / CW)
+  - Vial vial_qmk_settings_set (0xFE 0x0B) for all standard QMK Settings in .vil
+  - VIA id_set_keyboard_value / layout_options (0x03 0x02)
   - Reads back and verifies every single byte!
 
 Usage:
@@ -299,6 +301,68 @@ def resolve_keycode(kc: object, table: Dict[str, int]) -> int:
     raise ValueError(f"Unknown keycode string in .vil profile: {s!r}")
 
 
+# Standard Vial QMK Settings (vial-qmk/quantum/qmk_settings.c): QSID -> byte width (little-endian)
+QMK_SETTINGS_SIZES: Dict[int, int] = {
+    1: 1,   # grave_esc_override
+    2: 2,   # combo_term
+    3: 1,   # auto_shift
+    4: 2,   # auto_shift_timeout
+    5: 1,   # osk_tap_toggle
+    6: 2,   # osk_timeout
+    7: 2,   # tapping_term
+    9: 2,   # mousekey_delay
+    10: 2,  # mousekey_interval
+    11: 2,  # mousekey_move_delta
+    12: 2,  # mousekey_max_speed
+    13: 2,  # mousekey_time_to_max
+    14: 2,  # mousekey_wheel_delay
+    15: 2,  # mousekey_wheel_interval
+    16: 2,  # mousekey_wheel_max_speed
+    17: 2,  # mousekey_wheel_time_to_max
+    18: 2,  # tap_code_delay
+    19: 2,  # tap_hold_caps_delay
+    20: 1,  # tapping_toggle
+    21: 4,  # magic_settings (OS swap flags / NKRO)
+    22: 1,  # tapping_permissive_hold (bit 0)
+    23: 1,  # tapping_hold_on_other_key_press (bit 1)
+    24: 1,  # tapping_retro_tapping (bit 2)
+    25: 2,  # quick_tap_term
+    26: 1,  # tapping_chordal_hold (bit 3)
+    27: 2,  # flow_tap_term
+}
+
+QMK_SETTINGS_BIT_QSIDS = {22, 23, 24, 26}
+
+
+def encode_qmk_setting(qsid: int, raw_val: object) -> tuple[bytes, int]:
+    """Build a 32-byte vial_qmk_settings_set (0xFE 0x0B) packet and return (packet, normalized_val)."""
+    if qsid not in QMK_SETTINGS_SIZES:
+        raise ValueError(f"Unsupported QMK Setting QSID: {qsid}")
+    sz = QMK_SETTINGS_SIZES[qsid]
+    val = int(raw_val)
+    if qsid in QMK_SETTINGS_BIT_QSIDS:
+        val = 1 if (val & 1) else 0
+    max_val = (1 << (8 * sz)) - 1
+    if val < 0 or val > max_val:
+        raise ValueError(f"QMK Setting QSID {qsid} value {val} out of {sz}-byte range [0, {max_val}]")
+    pkt = bytes([0xFE, 0x0B, qsid & 0xFF, (qsid >> 8) & 0xFF]) + val.to_bytes(sz, "little")
+    return pkt.ljust(32, b"\x00"), val
+
+
+def decode_qmk_setting(qsid: int, reply: bytes) -> tuple[int, int]:
+    """Parse a vial_qmk_settings_get (0xFE 0x0A) reply -> (status, value).
+    Note: vial.c only overwrites reply[1 : 1+sz], leaving request bytes (e.g. qsid_lo in reply[2])
+    untouched for 1-byte settings, so we MUST slice strictly by QMK_SETTINGS_SIZES[qsid]."""
+    if qsid not in QMK_SETTINGS_SIZES:
+        raise ValueError(f"Unsupported QMK Setting QSID: {qsid}")
+    sz = QMK_SETTINGS_SIZES[qsid]
+    if len(reply) < 1 + sz:
+        raise ValueError(f"Truncated QMK Setting reply for QSID {qsid}: len={len(reply)}")
+    status = reply[0]
+    val = int.from_bytes(reply[1 : 1 + sz], "little")
+    return status, val
+
+
 def raw_batch(hid_bin: Path, packets: List[bytes]) -> List[bytes]:
     stdin_text = "\n".join(p.hex().upper() for p in packets) + "\n"
     proc = subprocess.run(
@@ -367,14 +431,23 @@ def main() -> int:
                 write_pkts.append(pkt.ljust(32, b"\x00"))
                 enc_expected.append((l_idx, e_idx, d_idx, code))
 
-    # 2b. Write supported QMK Settings (e.g. QSID 21 = Magic/OS swap flags) via 0xFE 0x0B
+    # 2b. Write all supported QMK Settings via vial_qmk_settings_set (0xFE 0x0B)
     settings = profile.get("settings", {})
     settings_expected: List[tuple[int, int]] = []
-    if isinstance(settings, dict) and "21" in settings:
-        val = int(settings["21"]) & 0xFFFFFFFF
-        pkt = bytes([0xFE, 0x0B, 21, 0]) + val.to_bytes(4, "little")
-        write_pkts.append(pkt.ljust(32, b"\x00"))
-        settings_expected.append((21, val))
+    unsupported_settings: List[str] = []
+    if isinstance(settings, dict):
+        for raw_qsid, raw_val in sorted(settings.items(), key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else 999999):
+            qsid_str = str(raw_qsid)
+            if not qsid_str.isdigit():
+                unsupported_settings.append(qsid_str)
+                continue
+            qsid = int(qsid_str)
+            if qsid not in QMK_SETTINGS_SIZES:
+                unsupported_settings.append(qsid_str)
+                continue
+            pkt, norm_val = encode_qmk_setting(qsid, raw_val)
+            write_pkts.append(pkt)
+            settings_expected.append((qsid, norm_val))
 
     # 2c. Write VIA layout_options (id_set_keyboard_value 0x03, id_layout_options 0x02, 4-byte BE)
     layout_options_expected = None
@@ -422,14 +495,14 @@ def main() -> int:
                 print(f"ERROR: Encoder L{l} E{e} CW mismatch: wrote 0x{pairs[(l, e)][1]:04X}, read 0x{got_cw:04X}", file=sys.stderr)
                 return 1
 
-    # 5. Read back QMK Settings via vial_qmk_settings_get (0xFE 0x0A qsid_lo qsid_hi -> [err, val0..val3])
+    # 5. Read back QMK Settings via vial_qmk_settings_get (0xFE 0x0A qsid_lo qsid_hi -> [err, val0..val{sz-1}])
     if settings_expected:
         qs_pkts = [bytes([0xFE, 0x0A, qsid & 0xFF, (qsid >> 8) & 0xFF]).ljust(32, b"\x00") for (qsid, _) in settings_expected]
         qs_reps = raw_batch(hid_bin, qs_pkts)
         for (qsid, want), rep in zip(settings_expected, qs_reps):
-            got = int.from_bytes(rep[1:5], "little")
-            if rep[0] != 0 or got != want:
-                print(f"ERROR: QMK Setting QSID {qsid} mismatch: status={rep[0]} wrote=0x{want:X} read=0x{got:X}", file=sys.stderr)
+            status, got = decode_qmk_setting(qsid, rep)
+            if status != 0 or got != want:
+                print(f"ERROR: QMK Setting QSID {qsid} mismatch: status={status} wrote=0x{want:X} read=0x{got:X}", file=sys.stderr)
                 return 1
 
     # 6. Read back VIA layout_options (0x02 0x02 -> [0x02, 0x02, b3, b2, b1, b0])
@@ -449,12 +522,11 @@ def main() -> int:
         entries = profile.get(sec, [])
         if any(e and e != ["KC_NO", "KC_NO", "KC_NO", "KC_NO", 0] and e != ["KC_NO", "KC_NO", "KC_NO", "KC_NO", "KC_NO"] for e in entries if isinstance(entries, list)):
             skipped_sections.append(sec)
-    extra_settings = [k for k in (settings.keys() if isinstance(settings, dict) else []) if k != "21"]
-    if extra_settings:
-        skipped_sections.append(f"settings({','.join(sorted(extra_settings))})")
+    if unsupported_settings:
+        skipped_sections.append(f"settings({','.join(sorted(unsupported_settings))})")
     if skipped_sections:
         print(
-            f"WARNING: CLI loader writes keymap/encoders/QSID 21 only; skipped non-empty sections: "
+            f"WARNING: CLI loader writes keymap/encoders/QMK Settings/layout_options only; skipped non-empty sections: "
             f"{', '.join(skipped_sections)} (use Vial GUI to import those).",
             file=sys.stderr,
         )
